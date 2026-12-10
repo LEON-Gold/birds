@@ -49,9 +49,25 @@
 //          remindTimes() → { doses: { 1: ["08:00"], 2: ["08:00","20:00"], … }, water: "20:00" }  (defaults filled in)
 //          saveRemindTimes({ doses, water })   family-wide: dose times by «times a day», tonight's water time ("HH:MM")
 //          logout() also takes this phone's subscription away.
+//   Face ID / Touch ID (WebAuthn passkey on this phone, platform authenticator, userVerification "required"):
+//          await bioSupported() → bool        this phone has Face ID / Touch ID / a screen lock for passkeys
+//          bio() → { on (for the signed-in person), mode: "prf" | "gate" | null, people: [{ uid, name, mode }] (set up on
+//                    this phone), canLogin: [{ uid, name }] (can sign in with no password: "prf" ones), lockAfter (min) }
+//          await enableBio() → "prf" | "gate"  signed-in only; makes the passkey (one Face ID prompt, two on some iPhones)
+//            "prf":  the passkey's PRF secret seals the family key + GitHub key on this phone, so bioLogin() signs in with
+//                    no password, even after logout. Real protection: without the face/finger nothing opens.
+//            "gate": no PRF (older iOS / browser): the keys stay in IndexedDB as before and Face ID only unlocks the
+//                    app (lock screen). After logout the password is needed again.
+//          await bioLogin() → user | null     the Face ID prompt; null = cancelled, failed or that person was removed
+//          await disableBio(uid = me)         forget this phone's passkey record for that person
+//          lock() · needsUnlock() → bool · await unlock() → bool    the app lock: on with bio, the app is locked when
+//            it opens and after lockAfter minutes in the background (setLockAfter(min), this phone; default 5, 0 = only
+//            on open). subscribe fn gets "lock" when it locks. The lock is a screen in front: the data stays readable
+//            inside the phone's own storage.
+//          A password change keeps bio working; removing the person kills it (record off / not in keys.json).
 //   Errors are Error objects with .code and a Persian .message:
 //     setup (nobody yet: use setup) · weak (password rule) · taken (name exists) · exists (already set up) · signin (needs a signed-in phone)
-//     denied (notifications blocked) · nopush (this browser can't; on iPhone add to home screen first) ·
+//     nobio (no Face ID / Touch ID / passkeys here) · denied (notifications blocked) · nopush (this browser can't; on iPhone add to home screen first) ·
 //     data (key can't read/write birds-data) · keys (key can't write keys.json in LEON-Gold/birds) · offline
 
 const CFG = { owner: "LEON-Gold", repo: "birds-data", branch: "main", file: "db.json" };
@@ -95,6 +111,8 @@ export async function init() {
   pending = new Set((await kvGet("pending")) || []); pendingPhotos = new Set((await kvGet("pendingPhotos")) || []);
   tok = (await kvGet("tok")) || ""; fam = (await kvGet("fam")) || null;
   if (!tok) lsSet("user", null);
+  bioDoc = (await kvGet("bio")) || { users: {} };
+  if (tok && bioDoc.users[meId()]) locked = true; // asks for Face ID when the app opens
   for (const k of ["key", "token", "userName", "api"]) lsSet(k, null); // older versions kept a key / server session here
   lastSync = lsGet("lastSync") || "";
   if (tok) { status = "sync"; sync(); }
@@ -104,6 +122,8 @@ export async function init() {
   if (tok) checkSub();
   setInterval(() => { if (tok && document.visibilityState === "visible") sync(); }, 15000);
   document.addEventListener("visibilitychange", tick);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") hiddenAt = Date.now();
+    else if (hiddenAt && tok && bioDoc.users[meId()] && lockAfter() > 0 && Date.now() - hiddenAt >= lockAfter() * 60000) lock(); });
   addEventListener("online", () => { if (tok) sync(); });
 }
 
@@ -179,7 +199,7 @@ export const me = () => { const u = meId() && get("users", meId()); return u && 
 export const needsSetup = () => keysDoc ? keysCount() === 0 : all("users").length === 0;
 export const hasUsers = () => !needsSetup();
 export const names = () => Object.values((keysDoc || {}).users || {}).map(b => b.name).sort((a, b) => a.localeCompare(b, "fa"));
-const MSG = { denied: "اعلان‌ها برای این برنامه بسته است؛ از تنظیمات گوشی باز کنید", nopush: "این مرورگر اعلان ندارد؛ در آیفون اول «افزودن به صفحهٔ اصلی» و از همان‌جا باز کنید", name: "نام را بنویسید", setup: "اول راه‌اندازی را انجام دهید", weak: "رمز دست‌کم ۸ نویسه، هم حرف و هم عدد", taken: "این نام هست", exists: "راه‌اندازی قبلاً انجام شده؛ وارد شوید",
+const MSG = { nobio: "این گوشی Face ID / Touch ID برای این برنامه ندارد", denied: "اعلان‌ها برای این برنامه بسته است؛ از تنظیمات گوشی باز کنید", nopush: "این مرورگر اعلان ندارد؛ در آیفون اول «افزودن به صفحهٔ اصلی» و از همان‌جا باز کنید", name: "نام را بنویسید", setup: "اول راه‌اندازی را انجام دهید", weak: "رمز دست‌کم ۸ نویسه، هم حرف و هم عدد", taken: "این نام هست", exists: "راه‌اندازی قبلاً انجام شده؛ وارد شوید",
   signin: "اول وارد شوید", data: "این کلید به birds-data دسترسی خواندن و نوشتن ندارد", keys: "این کلید به LEON-Gold/birds دسترسی نوشتن ندارد", offline: "به اینترنت وصل نشد" };
 const fail = (code, st) => Object.assign(new Error(MSG[code] || code), { code, status: st ?? 0 });
 const nameTaken = (doc, name, but) => Object.values(doc.users || {}).some(b => b.uid !== but && normName(b.name) === normName(name)) || all("users").some(u => u.id !== but && !u.off && normName(u.name) === normName(name));
@@ -241,10 +261,83 @@ export async function removeUser(id) {
   if (!tok || !fam) throw fail("signin");
   await writeKeys(doc => { if (!doc.users[id]) return null; const users = { ...doc.users }; delete users[id]; return { ...doc, users }; }, "remove " + id);
   const u = get("users", id); if (u) save("users", { ...u, off: true });
+  if (bioDoc.users[id]) await disableBio(id);
 }
 export async function logout() {
+  const was = meId(); if (was && bioDoc.users[was] && bioDoc.users[was].mode === "gate") await disableBio(was); // "gate" can't sign in without the stored key
+  locked = false;
   if (tok) { await dropSub().catch(() => {}); await Promise.race([sync(), new Promise(r => setTimeout(r, 5000))]); } // the removal goes up before the key is forgotten
   tok = ""; fam = null; lsSet("user", null); await kvDel("tok"); await kvDel("fam"); setStatus("local"); emit("data"); }
+
+// ---------- Face ID / Touch ID (WebAuthn) ----------
+let bioDoc = { users: {} }, locked = false, hiddenAt = 0;
+const b64u = u => b64(u).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64u = s => unb64(String(s).replace(/-/g, "+").replace(/_/g, "/"));
+export const lockAfter = () => { const v = lsGet("lockAfter"); return v == null ? 5 : Math.max(0, +v || 0); };
+export const setLockAfter = min => lsSet("lockAfter", String(Math.max(0, Math.round(+min || 0))));
+export async function bioSupported() {
+  try { return typeof PublicKeyCredential !== "undefined" && await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(); } catch { return false; }
+}
+export function bio() {
+  const P = Object.entries(bioDoc.users).map(([uid, x]) => ({ uid, name: x.name, mode: x.mode })), mine = bioDoc.users[meId()];
+  return { on: !!(tok && mine), mode: tok && mine ? mine.mode : null, people: P, canLogin: P.filter(x => x.mode === "prf").map(({ uid, name }) => ({ uid, name })), lockAfter: lockAfter() };
+}
+const saveBio = () => kvPut("bio", bioDoc);
+/** the PRF secret → an AES key (HKDF), bound to this person */
+async function prfKey(out, uid) { const k = await crypto.subtle.importKey("raw", out, "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: enc.encode("birds-bio"), info: enc.encode("u:" + uid) }, k, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]); }
+const bioSalt = () => { if (!bioDoc.salt) bioDoc.salt = b64(rnd(32)); return unb64(bioDoc.salt); };
+async function assert(creds) { // one Face ID prompt; → { id (b64u), prf (bytes | null) } or null when cancelled / failed
+  try { const a = await navigator.credentials.get({ publicKey: { challenge: rnd(32), rpId: location.hostname, userVerification: "required", timeout: 60000,
+      allowCredentials: creds.map(id => ({ type: "public-key", id: unb64u(id), transports: ["internal", "hybrid"] })), extensions: { prf: { eval: { first: bioSalt() } } } } });
+    if (!a || !a.response || !a.response.authenticatorData) return null;
+    if (!(new Uint8Array(a.response.authenticatorData)[32] & 4)) return null; // UV flag: the face / finger was checked
+    const r = (a.getClientExtensionResults().prf || {}).results; return { id: b64u(a.rawId), prf: r && r.first ? new Uint8Array(r.first) : null };
+  } catch { return null; }
+}
+export async function enableBio() {
+  if (!tok || !fam) throw fail("signin");
+  if (!(await bioSupported())) throw fail("nobio");
+  const uid = meId(), name = (me() || {}).name || "", salt = bioSalt();
+  let c; try { c = await navigator.credentials.create({ publicKey: { rp: { name: "پرنده‌های من", id: location.hostname }, user: { id: enc.encode(uid), name, displayName: name },
+    challenge: rnd(32), pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }], timeout: 60000, attestation: "none",
+    authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "preferred" },
+    extensions: { prf: { eval: { first: salt } } } } }); } catch { return null; }
+  if (!c) return null;
+  const id = b64u(c.rawId), px = c.getClientExtensionResults().prf || {};
+  let out = px.results && px.results.first ? new Uint8Array(px.results.first) : null;
+  if (!out && px.enabled) { const a = await assert([id]); out = a && a.id === id ? a.prf : null; } // iPhone: PRF only on get()
+  const rec = { mode: out ? "prf" : "gate", cred: id, name, at: Date.now() };
+  if (out) rec.box = await seal(await prfKey(out, uid), enc.encode(JSON.stringify({ fam: b64(fam), tok })), "bio:" + uid);
+  bioDoc.users[uid] = rec; await saveBio(); locked = false; emit("data"); return rec.mode;
+}
+export async function disableBio(uid = meId()) { if (!bioDoc.users[uid]) return; delete bioDoc.users[uid]; await saveBio(); if (uid === meId()) locked = false; emit("data"); }
+/** removed people lose bio: their record is off (synced) */
+async function bioPrune() { let any = false; for (const uid of Object.keys(bioDoc.users)) { const u = data.users[uid]; if (u && (u.off || u.del)) { delete bioDoc.users[uid]; any = true; } } if (any) { await saveBio(); emit("data"); } }
+export async function bioLogin() {
+  await bioPrune();
+  const P = Object.entries(bioDoc.users).filter(([, x]) => x.mode === "prf"); if (!P.length) return null;
+  const a = await assert(P.map(([, x]) => x.cred)); if (!a || !a.prf) return null;
+  const hit = P.find(([, x]) => x.cred === a.id); if (!hit) return null;
+  const [uid, x] = hit;
+  let inner; try { inner = JSON.parse(dec.decode(await open(await prfKey(a.prf, uid), x.box, "bio:" + uid))); } catch { return null; }
+  const famRaw = unb64(inner.fam); let t = inner.tok;
+  try { const doc = await readKeys(true); keysDoc = doc; // online: is the person still there, and is there a newer GitHub key?
+    if (!doc.users || !doc.users[uid]) return null;
+    if (doc.tok) { const t2 = await openTok(famRaw, doc.tok).catch(() => ""); if (t2 && t2 !== t) { t = t2; x.box = await seal(await prfKey(a.prf, uid), enc.encode(JSON.stringify({ fam: inner.fam, tok: t })), "bio:" + uid); await saveBio(); } }
+  } catch {} // offline: the sealed copy is enough to open the app
+  await keep(t, famRaw, uid); locked = false;
+  if (!data.users[uid]) data.users[uid] = { id: uid, name: x.name, u: 0 };
+  emit("data"); sync(); return get("users", uid);
+}
+export function lock() { if (tok && bioDoc.users[meId()]) { locked = true; emit("lock"); } }
+export const needsUnlock = () => !!(locked && tok && bioDoc.users[meId()]);
+export async function unlock() {
+  const x = bioDoc.users[meId()]; if (!x) { locked = false; return true; }
+  const a = await assert([x.cred]); if (!a || a.id !== x.cred) return false;
+  if (x.mode === "prf") { try { await open(await prfKey(a.prf, meId()), x.box, "bio:" + meId()); } catch { return false; } }
+  locked = false; emit("data"); return true;
+}
 
 // ---------- reminders (web push) ----------
 export const VAPID_PUBLIC = "BMVdKAbvubegqYt8yLT22Q45RtdiKslmE9sbpqAQAlLEvPKGGGNSHHAFcMagENtq5Q8CH_qSwrHg1WTn5oSvTvk"; // private half: Actions secret in birds-data
@@ -377,7 +470,7 @@ export function sync() {
       }
       await persistNow();
       lastSync = new Date().toISOString(); lsSet("lastSync", lastSync);
-      setStatus(pending.size ? "error" : "ok");
+      setStatus(pending.size ? "error" : "ok"); bioPrune();
       break;
     } catch (e) {
       if ((e.status === 401 || e.status === 403) && round === 0 && await renewTok()) continue;
