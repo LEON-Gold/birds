@@ -108,6 +108,74 @@ try {
     // become Arabic numbers and «۱۴۰۲-۱۷» shows as «۱۷-۱۴۰۲» unless the ring is isolated (U+2066 … U+2069)
     const opt = await A(nav("#/bird/new") + T(200) + "return [...document.querySelectorAll('#bf [name=father] option, #bf [name=mother] option')].map(o=>o.textContent).filter(t=>t.includes('۱۴۰۲'))");
     check(`${tag}: parent pickers keep the ring's order (isolated after the name)`, opt.length > 0 && opt.every(t => /⁦۱۴۰۲-۱۷⁩/.test(t)), JSON.stringify(opt));
+    // ================= v2: medicine → vet visit with 2 prescription photos → water course for cage 1 → «امروز» → «آب عوض شد» =================
+    // cage «قفس ۱» through the list screen, and the bird moved into it through its form
+    await A(nav("#/list/cages") + set("#lf [name=n]", "قفس ۱") + "document.getElementById('lf').requestSubmit();" + T(400));
+    await A(nav(`#/bird/${bird.id}/edit`) + T(200) + `{const s=document.querySelector('#bf [name=cage]');s.value=[...s.options].find(o=>o.textContent.trim()==='قفس ۱').value;s.dispatchEvent(new Event('change',{bubbles:true}))}` + "document.getElementById('bf').requestSubmit();" + T(800));
+    const cage = await A(`return __birds.DB.get('birds','${bird.id}').cage`);
+    check(`${tag} v2: cage «قفس ۱» made in the list and the bird put in it`, !!cage && (await A(`return [...document.querySelectorAll('#main *')].length>0`)), cage);
+    // 1. a medicine in the cabinet
+    await A(nav("#/med/new") + set("#mf [name=n]", "آنتی‌بیوتیک") + pick("#mf [name=form]") + set("#mf [name=note]", "یخچال") + "document.getElementById('mf').requestSubmit();" + T(600));
+    const med = await A("return __birds.DB.all('meds').find(m=>m.n==='آنتی‌بیوتیک')");
+    check(`${tag} v2: the medicine is saved in «داروها» with its form and note, by the signed-in person`, med && !!med.form && med.note === "یخچال" && med.by === me, JSON.stringify(med));
+    await A(nav("#/meds"));
+    check(`${tag} v2: «داروها» lists it`, await A("return document.getElementById('main').innerText.includes('آنتی‌بیوتیک')"));
+    // 2. a vet visit for the bird with 2 prescription photos (one from the camera button, one from the gallery button)
+    const jpg = n => `await new Promise(r=>{const c=document.createElement('canvas');c.width=640;c.height=480;const g=c.getContext('2d');g.fillStyle='${"#"}'+(${n}?'c33':'3c3');g.fillRect(0,0,640,480);g.fillStyle='#fff';g.font='80px sans-serif';g.fillText('Rx ${"'+"}${n}${"+'"}',200,260);c.toBlob(b=>{window.__f=new File([b],'rx${"'+"}${n}${"+'"}.jpg',{type:'image/jpeg'});r()},'image/jpeg',.9)});`;
+    const feed2 = (i, n) => jpg(n) + `{const inp=document.querySelectorAll('#hf [data-hp]')[${i}];const dt=new DataTransfer();dt.items.add(window.__f);inp.files=dt.files;inp.dispatchEvent(new Event('change',{bubbles:true}))}` + T(900);
+    await A(nav(`#/health/new?kind=vet&bird=${bird.id}`) + T(200) + set("#hf [name=illness]", "اسهال") + feed2(0, 1) + feed2(1, 2));
+    const thumbsN = await A("return document.querySelectorAll('#hph img').length");
+    await A("document.getElementById('hf').requestSubmit();" + T(800));
+    const vet = await A("return __birds.DB.all('health').find(h=>h.kind==='vet')");
+    check(`${tag} v2: the vet visit is saved for the bird with «اسهال» and 2 prescription photos (2 thumbs shown before saving)`, vet && vet.bird === bird.id && vet.illness === "اسهال" && (vet.photos || []).length === 2 && thumbsN === 2, JSON.stringify(vet && { ...vet, thumbsN }));
+    check(`${tag} v2: both photos are stored on the phone`, await A(`const L=${JSON.stringify((vet && vet.photos) || [])};const u=await Promise.all(L.map(p=>__birds.DB.photoUrl(p)));return u.length===2&&u.every(Boolean)`));
+    // the bird page shows them; tapping one opens the full-screen view «۱ از ۲» → «بعدی» → «۲ از ۲»
+    await A(nav(`#/bird/${bird.id}`) + T(600));
+    const rx = await A("const I=[...document.querySelectorAll('.rx img')];return {n:I.length,loaded:I.filter(i=>i.complete&&i.naturalWidth>0).length}");
+    check(`${tag} v2: the bird page shows the 2 prescription photos, loaded`, rx.n === 2 && rx.loaded === 2, JSON.stringify(rx));
+    await A("document.querySelector('.rx [data-a=pview]').click();" + T(500));
+    const pv1 = await A("const d=document.querySelector('dialog.pv');return d&&d.open?d.innerText:''");
+    await A("document.querySelector('dialog.pv [data-p=\"1\"]').click();" + T(400));
+    const pv2 = await A("return document.querySelector('dialog.pv').innerText");
+    await A.shot(`v2-photo-${W}-${theme}.png`);
+    await A("document.querySelector('dialog.pv [data-x]').click();" + T(300));
+    check(`${tag} v2: full-screen view «۱ از ۲», «بعدی» → «۲ از ۲», closes`, /۱ از ۲/.test(pv1) && /۲ از ۲/.test(pv2) && !(await A("return !!document.querySelector('dialog.pv')")), `${pv1} → ${pv2}`.replace(/\n/g, " "));
+    // 3. from the visit: «+ دوره‌ی دارو از همین نسخه» → for cage 1, in the water
+    await A(nav(`#/health/${vet.id}`) + T(200) + "[...document.querySelectorAll('#main a')].find(a=>a.textContent.includes('از همین نسخه')).click();" + T(500));
+    await A(`document.querySelector('#hf [data-a=htgt][data-k=cage]').click();` + T(300) + `{const s=document.querySelector('#hf [name=cage]');s.value=${JSON.stringify(cage)};s.dispatchEvent(new Event('change',{bubbles:true}))}`
+      + `{const s=document.querySelector('#hf [name=med]');s.value=${JSON.stringify(med.id)};s.dispatchEvent(new Event('change',{bubbles:true}))}`);
+    const route = await A("const b=document.querySelector('#hf [data-a=hroute][aria-pressed=true]');return b?b.dataset.k:''");
+    await A(set("#hf [name=amount]", "۲ قطره در ۱ لیتر") + "document.getElementById('hf').requestSubmit();" + T(800));
+    const crs = await A("return __birds.DB.all('health').find(h=>h.kind==='med')");
+    check(`${tag} v2: the course is saved: «در آب» picked by default, for cage 1 (not the bird), the cabinet medicine, amount as typed, from the visit`,
+      route === "water" && crs && crs.route === "water" && crs.cage === cage && !crs.bird && crs.med === med.id && crs.amount === "۲ قطره در ۱ لیتر" && crs.from === vet.id, JSON.stringify({ route, crs }));
+    // 4. «امروز» shows it under the cage
+    await A(nav("#/") + T(400));
+    const wc = await A("const c=[...document.querySelectorAll('section.card.water')];return c.map(x=>x.innerText)");
+    check(`${tag} v2: «امروز» has a water card for «قفس ۱»: «امشب در آب بریزید: آنتی‌بیوتیک (۲ قطره در ۱ لیتر)», not yet changed`,
+      wc.length === 1 && /قفس ۱/.test(wc[0]) && /امشب در آب بریزید/.test(wc[0]) && wc[0].includes("آنتی‌بیوتیک") && wc[0].includes("۲ قطره در ۱ لیتر") && /هنوز/.test(wc[0]), JSON.stringify(wc));
+    check(`${tag} v2: a water course is not a dose to tick`, !(await A(`return !!document.querySelector('button.tick[data-ref="${crs.id}"]')`)));
+    const gw = await A(fits); check(`${tag} v2: «امروز» with the water card fits`, gw.sw <= gw.iw, JSON.stringify(gw));
+    await A.shot(`v2-today-${W}-${theme}.png`);
+    // 5. «آب عوض شد» → the form comes pre-filled → saved with who and when
+    await A("[...document.querySelectorAll('section.card.water a')].find(a=>a.getAttribute('href').startsWith('#/water')).click();" + T(500));
+    const pre = await A("return {h:location.hash,cage:document.querySelector('#wf [name=cage]').value,rows:[...document.querySelectorAll('#wf .wrow')].map(r=>({med:r.querySelector('[data-w=med]').value,amount:r.querySelector('[data-w=amount]').value}))}");
+    check(`${tag} v2: «آب عوض شد» opens the form for cage 1, pre-filled with tonight's medicine and amount`, pre.cage === cage && pre.rows.length === 1 && pre.rows[0].med === med.id && pre.rows[0].amount === "۲ قطره در ۱ لیتر", JSON.stringify(pre));
+    const t0 = Date.now(); await A(set("#wf [name=note]", "عصر") + "document.getElementById('wf').requestSubmit();" + T(800));
+    const wr = await A("return __birds.DB.all('water')[0]");
+    check(`${tag} v2: a water row is saved: cage 1, the medicine + amount, by «علی», at the time of saving`,
+      wr && wr.cage === cage && wr.by === me && Math.abs(wr.at - t0) < 15000 && wr.meds.length === 1 && wr.meds[0].med === med.id && wr.meds[0].amount === "۲ قطره در ۱ لیتر" && wr.note === "عصر", JSON.stringify(wr));
+    const wc2 = await A("return location.hash+' | '+(document.querySelector('section.card.water')||{}).innerText");
+    check(`${tag} v2: back on «امروز» the card says «امروز عوض شد» and «آخرین بار: … علی، با آنتی‌بیوتیک»`, /امروز عوض شد/.test(wc2) && /آخرین بار/.test(wc2) && /علی/.test(wc2) && /[۰-۹]{1,2}:[۰-۹]{2}/.test(wc2), wc2.replace(/\n/g, " "));
+    await A(nav(`#/cage/${encodeURIComponent(cage)}`) + T(300));
+    const hist = await A("return document.getElementById('main').innerText");
+    check(`${tag} v2: the cage page lists the change in «تاریخچه‌ی آب» with who`, /تاریخچه‌ی آب/.test(hist) && /آنتی‌بیوتیک \(۲ قطره در ۱ لیتر\)/.test(hist) && /علی/.test(hist), hist.slice(-200).replace(/\n/g, " "));
+    // the new screens: no sideways scroll, no page error
+    for (const r of ["#/meds", `#/med/${med.id}`, "#/med/new", `#/health/${vet.id}`, `#/health/${crs.id}`, "#/health/new?kind=vet", "#/health/new?kind=sick", "#/health/new?kind=med", `#/water?cage=${encodeURIComponent(cage)}`, `#/cage/${encodeURIComponent(cage)}`, `#/bird/${bird.id}`]) {
+      const before = A.errors().length; await A(nav(r) + T(200));
+      const f = await A("return {sw:document.documentElement.scrollWidth,iw:innerWidth,h:location.hash,len:document.getElementById('main').innerText.length}");
+      check(`${tag} v2 ${r}: opens, no sideways scroll, no page error`, f.h === r && f.len > 20 && f.sw <= f.iw && A.errors().length === before, JSON.stringify({ ...f, err: A.errors().slice(before) }));
+    }
     check(`${tag}: no page errors`, A.errors().length === 0, A.errors().join(" | "));
   }
 } catch (e) { check("the run finished", false, e.stack); }
