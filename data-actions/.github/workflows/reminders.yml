@@ -1,0 +1,22 @@
+# «پرنده‌های من» reminders: every 15 minutes, send web pushes for doses / water that came due (see notify.mjs).
+# Needs the repo secret VAPID_PRIVATE. Writes sent.json (and db.json when a phone's subscription is gone) via the API.
+name: reminders
+on:
+  schedule: [{ cron: "*/15 * * * *" }]
+  workflow_dispatch: {}
+permissions: { contents: write }
+concurrency: { group: reminders, cancel-in-progress: false }
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: "notify.mjs\nwebpush.mjs\nlib", sparse-checkout-cone-mode: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node notify.mjs
+        env:
+          VAPID_PRIVATE: ${{ secrets.VAPID_PRIVATE }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}

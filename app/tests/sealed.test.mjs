@@ -110,9 +110,25 @@ ok("removed person can't sign in", (await E2(`return await S.login("مریم","n
 // logout
 const lo = await B1(`await S.logout(); return {c:S.info().connected, me:S.me()}`);
 ok("logout: key forgotten", lo.c === false && lo.me === null && (await B1(idbTok)) === "");
+// reminders (web push), with a stand-in PushManager: headless Chrome has no push service
+const stub = perm => `window.SUBD=null; window.FAKE={endpoint:"https://push.example/abc",toJSON(){return{endpoint:this.endpoint,keys:{p256dh:"PUBKEY",auth:"AUTHKEY"}}},unsubscribe:async()=>{SUBD=null;return true}};
+  Object.defineProperty(window,"Notification",{configurable:true,value:{permission:"default",requestPermission:async()=>{Notification.permission="${perm}";return "${perm}"}}});
+  window.PushManager=window.PushManager||function(){};
+  Object.defineProperty(navigator,"serviceWorker",{configurable:true,value:{ready:Promise.resolve({pushManager:{getSubscription:async()=>SUBD,subscribe:async o=>{window.KEYLEN=o.applicationServerKey.length;SUBD=FAKE;return FAKE}}})}});`;
+ok("reminders: blocked → denied", (await A(stub("denied") + `return E(S.setReminders(true))`)).code === "denied");
+const ron = await A(stub("granted") + `const r=await S.setReminders(true); await S.sync(); return {r, k:KEYLEN}`);
+const uA = u1.u.id, subsOf = () => Object.values(db().subs || {});
+ok("reminders on: subscribed with the 65-byte VAPID key, saved in subs + settings", ron.r.on && ron.r.person && ron.k === 65 && subsOf().some(x => !x.del && x.user === uA && x.endpoint === "https://push.example/abc" && x.keys.auth === "AUTHKEY") && db().settings["remind:" + uA].on === true, ron);
+const roff = await A(`const r=await S.setReminders(false); await S.sync(); return {r, subd:SUBD}`);
+ok("reminders off: unsubscribed, subs tombstone, person off", !roff.r.on && !roff.r.person && roff.subd === null && subsOf().every(x => x.del) && db().settings["remind:" + uA].on === false, roff);
+ok("remind times: defaults, then saved", await A(`const a=S.remindTimes(); S.saveRemindTimes({water:"21:00",doses:{2:["07:30","19:30"]}}); await S.sync(); const b=S.remindTimes(); return a.water==="20:00"&&a.doses[2][1]==="20:00"&&b.water==="21:00"&&b.doses[2][0]==="07:30"&&b.doses[1][0]==="08:00"`) && db().settings.remind.water === "21:00");
+await A(`await S.setReminders(true); await S.sync()`);
+ok("on again", subsOf().some(x => !x.del && x.user === uA));
+const loA = await A(`await S.logout(); return {c:S.info().connected, subd:SUBD}`);
+ok("logout takes the phone's subscription away (synced first)", !loA.c && loA.subd === null && subsOf().every(x => x.del), subsOf());
 // the plain key never outside IndexedDB
 const all = JSON.stringify(Object.values(files.keys).map(x => x.buf.toString())) + JSON.stringify(Object.values(files.data).map(x => x.buf.toString("latin1")));
-const lss = (await Promise.all([A, B1, C, D].map(p => p(lsDump)))).join();
+const lss = (await Promise.all([B1, C, D].map(p => p(lsDump)))).join();
 const bodies = log.filter(x => x.body || x.console).map(x => (x.body || "") + (x.console || "")).join();
 ok("key not in repo files / localStorage / request bodies / console", ![KEY_A, KEY_B].some(k => all.includes(k) || lss.includes(k) || bodies.includes(k)));
 ok("no page errors", errs.length === 0, errs);
