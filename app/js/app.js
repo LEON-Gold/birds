@@ -186,7 +186,7 @@ function birdForm(id) {
   const old = id === "new" ? null : DB.get("birds", id); if (id !== "new" && !old) return go("#/birds");
   if (!S.bfm || S.bfm.for !== id) S.bfm = { for: id, photos: [...new Set([old && old.photo, ...((old && old.photos) || [])].filter(Boolean))] };
   const b = old || { sex: "u", status: "alive" }, others = DB.all("birds").filter(x => x.id !== id).sort((a, c) => String(a.name).localeCompare(String(c.name), "fa"));
-  const par = sex => opts(others.filter(x => !x.sex || x.sex === "u" || x.sex === sex).map(x => ({ id: x.id, n: x.name + (x.ring ? "، " + faD(x.ring) : "") })), sex === "m" ? b.father : b.mother, T.bird.noParent);
+  const par = sex => opts(others.filter(x => !x.sex || x.sex === "u" || x.sex === sex).map(x => ({ id: x.id, n: x.name + (x.ring ? "، \u2066" + faD(x.ring) + "\u2069" : "") })), sex === "m" ? b.father : b.mother, T.bird.noParent);
   const thumbs = () => S.bfm.photos.map((p, i) => `<button type="button" data-a="fph" data-i="${i}" aria-label="${esc(T.common.del)}"><img data-photo="${esc(p)}" alt=""></button>`).join("");
   shell(old ? T.bird.editBird : T.bird.newBird, `<form id="bf" class="card" novalidate>
       <div class="thumbs" id="fphs">${thumbs()}</div>
