@@ -74,7 +74,7 @@ async function hydrate(root = document) { for (const im of root.querySelectorAll
 const NAV = [["#/", "today", T.nav.today], ["#/birds", "birds", T.nav.birds], ["#/food", "food", T.nav.food], ["#/health", "health", T.nav.health], ["#/people", "people", T.nav.people]];
 const SYNC = { ok: [T.settings.synced, "ok"], sync: [T.settings.syncing, "busy"], offline: [T.settings.offline, "busy"], error: [T.settings.syncError, "bad"], auth: [T.settings.syncError, "bad"], local: [T.settings.localOnly, ""] };
 function shell(title, body, o = {}) {
-  const h = location.hash || "#/", on = href => href === "#/" ? h === "#/" || h === "" : h.startsWith(href) || (href === "#/birds" && h.startsWith("#/bird/")) || (href === "#/food" && h.startsWith("#/plan/"));
+  const h = location.hash || "#/", on = href => href === "#/" ? h === "#/" || h === "" || h === "#/today" : h.startsWith(href) || (href === "#/birds" && h.startsWith("#/bird/")) || (href === "#/food" && h.startsWith("#/plan/"));
   const st = SYNC[DB.info().status] || SYNC.local;
   main().innerHTML = `<div class="app"><nav class="tabs" aria-label="${esc(T.app.name)}"><div class="brand">${mascot()}<span>${esc(T.app.name)}</span></div>
       ${NAV.map(([href, k, t]) => `<a href="${href}" class="${on(href) ? "on" : ""}"${on(href) ? ' aria-current="page"' : ""}>${ico(k)}<span>${esc(t)}</span></a>`).join("")}</nav>
@@ -479,9 +479,36 @@ function setupView() {
 }
 
 // ---------- settings ----------
+/* «یادآوری‌ها»: this person on/off (the tap itself asks iPhone for permission), how to make it work, and the family's times */
+const TIMES_N = [1, 2, 3, 4];
+function remindCard() {
+  const R = DB.reminders(), M = DB.remindTimes(), st = R.on ? ["روشن، روی همین گوشی", "ok"] : !R.supported ? ["این‌جا اعلان نمی‌آید", "bad"] : R.permission === "denied" ? ["اجازه‌ی اعلان بسته است", "bad"] : ["خاموش", ""];
+  const tin = (name, v) => `<input name="${name}" value="${esc(faD(v))}" dir="ltr" inputmode="numeric" maxlength="5" placeholder="۰۸:۰۰" autocomplete="off">`;
+  return `<section class="card" id="remind"><h2>یادآوری‌ها</h2>
+    <div class="kv"><span>${esc(T.common.at)}</span><b><i class="sdot ${st[1]}"></i> ${st[0]}</b></div>
+    <button class="btn wide ${R.on ? "ghost" : "pri"}" data-a="remind" data-k="${R.on ? "0" : "1"}">${R.on ? "خاموش کردن یادآوری روی این گوشی" : "روشن کردن یادآوری روی این گوشی"}</button>
+    <p class="err" id="rerr"></p>
+    ${!R.supported && !R.homeScreen ? `<div class="steps"><b>در آیفون:</b><ol><li>این صفحه را در Safari باز کنید.</li><li>دکمه‌ی اشتراک‌گذاری (مربع با فلش) را بزنید.</li><li>«Add to Home Screen» را بزنید.</li><li>از آیکون «پرنده‌های من» روی صفحه‌ی اصلی باز کنید و این‌جا یادآوری را روشن کنید.</li></ol></div>` : ""}
+    ${R.permission === "denied" && R.supported ? `<div class="steps"><b>باز کردن اجازه در آیفون:</b><ol><li>تنظیمات آیفون ← Notifications</li><li>«پرنده‌های من» را پیدا کنید.</li><li>Allow Notifications را روشن کنید و برنامه را دوباره باز کنید.</li></ol></div>` : ""}
+    <p class="note">یادآوری برای نوبت‌های دارو و آب امشب می‌آید. این ساعت‌ها برای همه‌ی خانواده است.</p>
+    <form id="rt" novalidate><div class="rtimes">${TIMES_N.map(n => `<div class="rrow"><span>${faD(n)} بار در روز</span><div class="tins">${(M.doses[n] || []).map((t, i) => tin(`d${n}_${i}`, t)).join("")}</div></div>`).join("")}
+      <div class="rrow"><span>آب امشب</span><div class="tins">${tin("water", M.water)}</div></div></div>
+      <p class="err" id="rterr"></p><button class="btn sm">${esc(T.common.save)} ساعت‌ها</button></form></section>`;
+}
+/* "8:5", "۸:۰۵", "0805" → "08:05" (24-hour) */
+const hhmm = v => { const t = latin(String(v || "")).replace(/[^\d:]/g, ""), m = t.includes(":") ? t.split(":") : [t.slice(0, -2), t.slice(-2)]; return m.length === 2 && m[0] !== "" && m[1] !== "" ? String(+m[0]).padStart(2, "0") + ":" + String(+m[1]).padStart(2, "0") : t; };
+function bindRemind() {
+  const f = $("#rt"); if (!f) return;
+  f.onsubmit = e => { e.preventDefault(); const M = DB.remindTimes(), doses = {}, ok = v => /^([01]\d|2[0-3]):[0-5]\d$/.test(v);
+    for (const n of TIMES_N) { doses[n] = (M.doses[n] || []).map((_, i) => hhmm(f[`d${n}_${i}`].value)); if (!doses[n].every(ok)) return $("#rterr").textContent = "ساعت را کامل بنویسید، مثل ۰۸:۰۰";
+      doses[n].sort(); }
+    const water = hhmm(f.water.value); if (!ok(water)) return $("#rterr").textContent = "ساعت آب را کامل بنویسید، مثل ۲۰:۰۰";
+    DB.saveRemindTimes({ doses, water }); toast(T.common.saved); settingsView(); };
+}
 function settingsView() {
   const i = DB.info(), st = SYNC[i.status] || SYNC.local, th = document.documentElement.dataset.theme || "dark";
   shell(T.settings.title, `<section class="card"><h2>${esc(T.settings.theme)}</h2><div class="seg" role="group">${[["dark", "تیره"], ["light", "روشن"]].map(([k, t]) => `<button data-a="theme" data-k="${k}" class="${th === k ? "on" : ""}" aria-pressed="${th === k}">${t}</button>`).join("")}</div></section>
+    ${remindCard()}
     <section class="card"><h2>${esc(T.settings.sync)}</h2><div class="kv"><span>${esc(T.common.at)}</span><b><i class="sdot ${st[1]}"></i> ${esc(st[0])}</b></div>
       ${i.lastSync ? `<div class="kv"><span>${esc(T.settings.synced)}</span><b>${dstr(J.dayOf(new Date(i.lastSync)))}، ${hm(+new Date(i.lastSync))}</b></div>` : ""}
       ${i.waiting ? `<div class="kv"><span>${esc(T.today.pending)}</span><b>${faD(i.waiting)}</b></div>` : ""}
@@ -493,6 +520,7 @@ function settingsView() {
     <section class="card"><h2>${esc(T.settings.backup)}</h2><div class="actions"><button class="btn sm" data-a="export">${esc(T.settings.exportFile)}</button><label class="btn sm ghost">${esc(T.settings.importFile)}<input type="file" accept="application/json,.json" id="imp" hidden></label></div></section>
     <div class="actions"><button class="btn danger wide" data-a="logout">${esc(T.people.signOut)}${DB.me() ? ` (${esc(DB.me().name)})` : ""}</button></div>`,
     { help: "settings", back: 1 });
+  bindRemind();
   $("#kf").onsubmit = async e => { e.preventDefault(); const f = e.target, err = $("#kerr"), key = takeKey(f.k); if (!key) return err.textContent = T.common.required;
     const b = f.querySelector("button"); b.disabled = true; err.textContent = "";
     try { await DB.setup(key); toast(T.common.saved); settingsView(); } catch (x) { b.disabled = false; err.textContent = errMsg(x); } };
@@ -514,6 +542,8 @@ document.addEventListener("click", async e => {
   const b = e.target.closest("[data-a]"); if (!b) return; const a = b.dataset.a, id = b.dataset.id;
   switch (a) {
     case "back": S.bfm = S.pt = S.hf = S.mf = S.wf = null; back(); break;
+    case "remind": { const on = b.dataset.k === "1", p = DB.setReminders(on); b.disabled = true; // called straight from the tap: iPhone asks for permission here
+      try { await p; toast(on ? "یادآوری روشن شد" : "یادآوری خاموش شد"); settingsView(); } catch (x) { settingsView(); const r = $("#rerr"); if (r) r.textContent = errMsg(x); } break; }
     case "htgt": S.hf.tgt = b.dataset.k; S.hf.redraw(); break;
     case "hroute": S.hf.route = b.dataset.k; S.hf.redraw(); break;
     case "pview": photoView(b.dataset.l.split(","), +b.dataset.i); break;

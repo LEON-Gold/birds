@@ -200,3 +200,11 @@ dialog.pv img { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
 .pvbar span { min-width: 64px; text-align: center; }
 #wf > .btn.sm { margin: 4px 0 14px; }
 .uact { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+/* reminders */
+.steps { background: var(--surface2); border-radius: 12px; padding: 10px 12px; margin: 8px 0; font-size: 13.5px; }
+.steps ol { margin: 4px 0 0; padding-inline-start: 20px; list-style: persian; } .steps li { margin: 2px 0; }
+.rtimes { display: grid; gap: 8px; margin: 8px 0; }
+.rrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; }
+.rrow > span { color: var(--muted); font-size: 13.5px; min-width: 84px; }
+.tins { display: flex; gap: 6px; flex-wrap: wrap; }
+.tins input { width: 76px; font-variant-numeric: tabular-nums; padding: 6px 8px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface2); color: var(--text); text-align: center; font-size: 14px; }
