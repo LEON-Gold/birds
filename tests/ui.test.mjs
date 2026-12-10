@@ -2,12 +2,13 @@
 // sign-in, a bird added through the form, a feeding plan, and the tick on «امروز» that shows as done with who did it; then
 // every screen opened with no sideways scroll and no page error; and the ring number read in the same order in the page
 // header and in the details list.
-// node app/tests/ui.test.mjs   (Chrome: CHROME=<path>; SHOT_DIR=<dir> for screenshots; own ports 8784 (the server) / 9354)
+// node app/tests/ui.test.mjs   (Chrome: CHROME=<path>; SHOT_DIR=<dir> for screenshots; own ports 8784 (app + GitHub stand-in) / 9354)
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { standIn } from "./gh-standin.mjs";
 
 const root = path.dirname(path.dirname(import.meta.filename)); // app/
 const CHROME = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -16,16 +17,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 let fails = 0;
 const check = (n, ok, x = "") => { console.log((ok ? "ok   " : "FAIL ") + n + (x ? "  " + x : "")); if (!ok) fails++; };
 
-// the real family server (server/index.mjs), started fresh for each look with an empty data dir of its own, so every look
-// begins on the first-run screen and the looks don't pile up data; it serves the app and /api on the same address
-const SRV = path.join(path.dirname(root), "server/index.mjs");
-let srv = null, DATA = "";
-async function serverUp() {
-  DATA = fs.mkdtempSync(path.join(os.tmpdir(), "birds-ui-data-"));
-  srv = spawn(process.execPath, [SRV], { env: { ...process.env, PORT: "8784", DATA_DIR: DATA }, stdio: ["ignore", "pipe", "inherit"] });
-  await new Promise((ok, bad) => { srv.stdout.once("data", ok); srv.once("exit", c => bad(new Error("server exited " + c))); });
-}
-async function serverDown() { if (!srv) return; if (srv.exitCode === null) { const e = new Promise(r => srv.once("exit", r)); srv.kill("SIGTERM"); await e; } srv = null; fs.rmSync(DATA, { recursive: true, force: true }); }
+// a stand-in for GitHub on the app's own address (tests/gh-standin.mjs), made fresh for each look so every look starts on
+// «راه‌اندازی» with empty repos and the looks don't pile up data
+const KEY = "github_pat_UI_test_owner_key_SECRET1", KEY2 = "github_pat_UI_test_new_key_SECRET2";
+let G = null;
+async function serverUp() { G = standIn({ root, port: 8784, keys: { [KEY]: { data: 1, keys: 1 }, [KEY2]: { data: 1, keys: 1 } } }); }
+async function serverDown() { if (G) { await G.close(); G = null; } }
+const allConsole = [];
 const chrome = spawn(CHROME, ["--headless=new", "--disable-gpu", `--user-data-dir=${fs.mkdtempSync(path.join(os.tmpdir(), "birds-ui-"))}`, "--remote-debugging-port=9354", "about:blank"], { stdio: "ignore" });
 
 let ws;
@@ -37,6 +35,7 @@ try {
   ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && wait.has(m.id)) { wait.get(m.id)(m); wait.delete(m.id); }
     const E = errs.get(m.sessionId); if (!E) return;
     if (m.method === "Runtime.exceptionThrown") E.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+    if (m.method === "Runtime.consoleAPICalled") allConsole.push(m.params.args.map(a => a.value ?? a.description ?? "").join(" "));
     if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") E.push(m.params.args.map(a => a.value || a.description).join(" "));
     if (m.method === "Page.javascriptDialogOpening") send("Page.handleJavaScriptDialog", { accept: true }, m.sessionId); };
   const phone = async (W, theme) => {
@@ -46,8 +45,8 @@ try {
     for (const d of ["Page", "Runtime"]) await send(d + ".enable", {}, sessionId);
     await send("Emulation.setDeviceMetricsOverride", { width: W, height: W < 900 ? 844 : 900, deviceScaleFactor: W < 900 ? 2 : 1, mobile: W < 900 }, sessionId);
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] }, sessionId);
-    await send("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem('birds.theme','${theme}')` }, sessionId);
-    await send("Page.navigate", { url: "http://127.0.0.1:8784/" }, sessionId); await sleep(1500);
+    await send("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem('birds.theme','${theme}');` + G.boot }, sessionId);
+    await send("Page.navigate", { url: G.base + "/" }, sessionId); await sleep(1500);
     const ev = async js => { const r = await send("Runtime.evaluate", { expression: `(async()=>{${js}})()`, awaitPromise: true, returnByValue: true }, sessionId);
       if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || "eval failed"); return r.result.result.value; };
     ev.shot = async name => { if (!SHOTS) return; fs.mkdirSync(SHOTS, { recursive: true }); const { result } = await send("Page.captureScreenshot", { format: "png" }, sessionId); fs.writeFileSync(path.join(SHOTS, name), Buffer.from(result.data, "base64")); };
@@ -68,10 +67,16 @@ try {
   for (const [W, theme] of [[390, "dark"], [390, "light"], [1366, "dark"], [1366, "light"]]) {
     await serverDown(); await serverUp();
     const tag = `${W} ${theme}`, A = await phone(W, theme);
-    // ---- first sign-in ----
-    check(`${tag}: a new phone opens on the sign-in page`, await A("return !!document.getElementById('lg')"));
-    const g = await A(fits); check(`${tag}: sign-in page fits`, g.sw <= g.iw, JSON.stringify(g));
-    await A(set("#lg [name=n]", "علی") + set("#lg [name=p]", "pass-1234") + "document.getElementById('lg').requestSubmit();" + T(2500));
+    // ---- «راه‌اندازی», once, on the first phone ----
+    check(`${tag}: a new family's first phone opens on «راه‌اندازی» (key + name + password)`, await A("return !!document.querySelector('#su [name=k]')&&!!document.querySelector('#su [name=n]')&&!!document.querySelector('#su [name=p]')"));
+    const g = await A(fits); check(`${tag}: «راه‌اندازی» fits`, g.sw <= g.iw, JSON.stringify(g));
+    await A(set("#su [name=k]", KEY) + set("#su [name=n]", "علی") + set("#su [name=p]", "pass123") + "document.getElementById('su').requestSubmit();" + T(300));
+    const weak = await A("return document.getElementById('serr').textContent");
+    check(`${tag}: a weak password is refused on the screen with the rule in Persian`, /۸/.test(weak) && !G.files.keys["keys.json"], weak);
+    await A(set("#su [name=k]", "github_pat_wrong") + set("#su [name=p]", "pass1234a") + "document.getElementById('su').requestSubmit();" + T(1200));
+    const wk = await A("return [document.getElementById('serr').textContent,document.querySelector('#su [name=k]').value]");
+    check(`${tag}: a wrong key shows a Persian error, and the key field is emptied right away`, /birds-data/.test(wk[0]) && wk[1] === "", JSON.stringify(wk));
+    await A(set("#su [name=k]", KEY) + set("#su [name=p]", "pass1234a") + "document.getElementById('su').requestSubmit();" + T(2500));
     const me = await A("return (__birds.DB.me()||{}).id");
     check(`${tag}: the first person is made and signed in`, !!me);
     const th = await A("const c=getComputedStyle(document.body).backgroundColor.match(/\\d+/g).map(Number);return {t:document.documentElement.dataset.theme||'',dark:c[0]+c[1]+c[2]<300}");
@@ -181,6 +186,29 @@ try {
       const f = await A("return {sw:document.documentElement.scrollWidth,iw:innerWidth,h:location.hash,len:document.getElementById('main').innerText.length}");
       check(`${tag} v2 ${r}: opens, no sideways scroll, no page error`, f.h === r && f.len > 20 && f.sw <= f.iw && A.errors().length === before, JSON.stringify({ ...f, err: A.errors().slice(before) }));
     }
+    // ================= the sealed key: add a person → she signs in on a 2nd phone → syncs; the key never shows =================
+    await A("await __birds.DB.sync();" + nav("#/people") + set("#uf [name=n]", "سارا") + set("#uf [name=p]", "sara2468x") + "document.getElementById('uf').requestSubmit();" + T(2500));
+    check(`${tag} key: «افراد» adds سارا (sealed in keys.json, listed on the screen)`, Object.keys(G.json("keys", "keys.json").users).length === 2 && (await A("return document.getElementById('main').innerText.includes('سارا')")));
+    await A("await __birds.DB.sync();");
+    const P2 = await phone(W, theme);
+    const g2 = await P2("return {lg:!!document.getElementById('lg'),su:!!document.getElementById('su'),chips:[...document.querySelectorAll('.users .chip')].map(b=>b.textContent.trim())}");
+    check(`${tag} key: a 2nd phone opens on sign-in (not «راه‌اندازی») with name chips علی and سارا`, g2.lg && !g2.su && g2.chips.includes("علی") && g2.chips.includes("سارا"), JSON.stringify(g2));
+    await P2("[...document.querySelectorAll('.users .chip')].find(b=>b.textContent.trim()==='سارا').click();" + T(200) + set("#lg [name=p]", "sara2468y") + "document.getElementById('lg').requestSubmit();" + T(2500));
+    const wr2 = await P2("return [document.getElementById('lerr')?.textContent||'',!!__birds.DB.me()]");
+    check(`${tag} key: a wrong password shows an error and doesn't sign in`, wr2[0].length > 0 && wr2[1] === false, JSON.stringify(wr2));
+    await P2(set("#lg [name=n]", "سارا") + set("#lg [name=p]", "sara2468x") + "document.getElementById('lg').requestSubmit();" + T(2500) + "await __birds.DB.sync();" + nav("#/birds") + T(300));
+    const s2 = await P2("return [__birds.DB.me()?.name,location.hash,document.getElementById('main').innerText.includes('پری')]");
+    check(`${tag} key: سارا signs in with name + password and sees علی's bird after the sync`, s2[0] === "سارا" && s2[2], JSON.stringify(s2));
+    await P2(`__birds.DB.save('birds',{...__birds.DB.get('birds','${bird.id}'),notes:'از گوشی سارا'});await __birds.DB.sync();`); await A("await __birds.DB.sync();");
+    check(`${tag} key: سارا's edit reaches علی's phone, stamped by her`, (await A(`const b=__birds.DB.get('birds','${bird.id}');return b.notes==='از گوشی سارا'&&b.by!==${JSON.stringify(me)}`)));
+    // a new key from «تنظیمات» (the old one expired): saved, field emptied
+    await A(nav("#/settings") + set("#kf [name=k]", KEY2) + "document.getElementById('kf').requestSubmit();" + T(1500));
+    const nk = await A("return [document.querySelector('#kf [name=k]')?.value,document.getElementById('kerr')?.textContent||'']");
+    check(`${tag} key: «کلید جدید» in settings takes the new key and empties the field`, nk[0] === "" && nk[1] === "", JSON.stringify(nk));
+    const leak = `const s=[document.documentElement.outerHTML,location.href,document.cookie,...Object.keys(localStorage).map(k=>k+'='+localStorage.getItem(k)),...Object.keys(sessionStorage).map(k=>sessionStorage.getItem(k))].join(' ');return ${JSON.stringify([KEY, KEY2])}.filter(k=>s.includes(k))`;
+    check(`${tag} key: the GitHub key is nowhere in either phone's page, URL, cookies or storage`, (await A(leak)).length === 0 && (await P2(leak)).length === 0);
+    check(`${tag} key: the console never shows the key; keys.json and db.json don't hold it`, !allConsole.some(t => t.includes(KEY) || t.includes(KEY2)) && ![G.files.keys["keys.json"], G.files.data["db.json"]].some(f => /github_pat/.test(f.buf.toString())));
+    check(`${tag} key: phone 2 has no page errors`, P2.errors().length === 0, P2.errors().join(" | "));
     check(`${tag}: no page errors`, A.errors().length === 0, A.errors().join(" | "));
   }
 } catch (e) { check("the run finished", false, e.stack); }
