@@ -12,11 +12,14 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" href="css/app.css?v=5">
-<script>try { const t = localStorage.getItem("birds.theme"); if (t) document.documentElement.dataset.theme = t; } catch {}</script>
+<link rel="stylesheet" href="css/app.css?v=6">
+<script>try { const t = localStorage.getItem("birds.theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+/* the phone's status bar follows the theme: dark night green, or the soft sage paper of the light theme */
+(() => { const H = document.documentElement, m = document.querySelector('meta[name="theme-color"]'), set = () => { m.content = H.dataset.theme === "light" ? "#e7eae2" : "#121a18"; };
+  set(); new MutationObserver(set).observe(H, { attributes: true, attributeFilter: ["data-theme"] }); })();</script>
 </head>
 <body>
 <main id="main"><div class="gate"><p class="note">در حال باز شدن…</p></div></main>
-<script type="module" src="js/app.js?v=5"></script>
+<script type="module" src="js/app.js?v=6"></script>
 </body>
 </html>
