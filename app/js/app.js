@@ -1,0 +1,415 @@
+// «پرنده‌های من»: the screens (tab ۰). Data and sync come from store.js, the rules (due today, age, courses, family,
+// weights) from birds.js, every Persian word that is not tied to one screen from text.js. This file only draws pages and
+// turns taps into store.save / store.remove. Routes:
+//   #/ today، #/birds، #/bird/new، #/bird/:id، #/bird/:id/edit، #/food، #/plan/new، #/plan/:id، #/health
+//   #/health/new، #/health/:id، #/people، #/settings، #/list/:k، #join=<key> (a new phone joins)
+// Lists (species, foods, units, cages, medicines, health types) are text.js's defaults plus what the family adds, kept in
+// the `lists` collection as { id: <list>, items: [{ id, n, off? }] }.
+import * as DB from "./store.js";
+import * as B from "./birds.js";
+import * as J from "./jalali.js";
+import { T, LISTS, HELP } from "./text.js";
+
+// ---------- small helpers ----------
+const $ = (s, r = document) => r.querySelector(s);
+const main = () => $("#main");
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const FA = "۰۱۲۳۴۵۶۷۸۹";
+const faD = s => String(s ?? "").replace(/\d/g, d => FA[d]);
+const latin = s => String(s ?? "").replace(/[۰-۹]/g, c => FA.indexOf(c)).replace(/[٠-٩]/g, c => "٠١٢٣٤٥٦٧٨٩".indexOf(c));
+const num = v => { const n = +latin(v).replace(/[٬,\s]/g, "").replace(/[٫/]/g, "."); return Number.isFinite(n) ? n : 0; };
+const fa = (n, dec = 1) => (+n || 0).toLocaleString("fa-IR", { maximumFractionDigits: dec });
+const day = () => J.today();
+const dstr = d => d ? faD(J.str(d)) : "—";
+const dlong = d => faD(J.longStr(d));
+const hm = ms => ms ? new Date(ms).toLocaleTimeString("fa-IR", { hour: "2-digit", minute: "2-digit" }) : "";
+const when = d => { const t = day(); return d === t ? T.common.today : d === t - 1 ? T.common.yesterday : d === t + 1 ? T.common.tomorrow : dstr(d); };
+const lsGet = k => { try { return localStorage.getItem("birds." + k); } catch { return null; } };
+const lsSet = (k, v) => { try { v == null ? localStorage.removeItem("birds." + k) : localStorage.setItem("birds." + k, v); } catch {} };
+const go = h => { if (location.hash === h) render(); else location.hash = h; };
+const S = {}; // screen state that survives re-renders (filters, the form being typed)
+let toastT = 0;
+function toast(msg, bad) { let t = $("#toast"); if (!t) { t = document.createElement("div"); t.id = "toast"; t.setAttribute("role", "status"); document.body.append(t); }
+  t.textContent = msg; t.className = "on" + (bad ? " bad" : ""); clearTimeout(toastT); toastT = setTimeout(() => t.className = "", 2200); }
+
+// ---------- lists (defaults from text.js + the family's own) ----------
+const LK = { species: "species", foods: "foods", units: "units", cages: "cages", meds: "medicines", healthTypes: "healthTypes" };
+const LNAME = { species: T.settings.species, foods: T.settings.foods, units: T.food.unit, cages: T.settings.cages, meds: T.settings.medicines, healthTypes: T.settings.healthTypes };
+const own = k => ((DB.get("lists", k) || {}).items || []);
+const listOf = k => { const o = own(k), off = new Set(o.filter(x => x.off).map(x => x.id)); return [...(LISTS[k] || []), ...o.filter(x => !x.off && !(LISTS[k] || []).some(y => y.id === x.id))].filter(x => !off.has(x.id)); };
+const nameIn = (k, id) => { if (!id) return ""; const x = [...(LISTS[k] || []), ...own(k)].find(x => x.id === id); return x ? x.n : String(id); };
+const opts = (L, cur, first) => (first ? `<option value="">${esc(first)}</option>` : "") + L.map(x => `<option value="${esc(x.id)}"${x.id === cur ? " selected" : ""}>${esc(x.n)}</option>`).join("");
+const SEX = Object.fromEntries(LISTS.sexes.map(x => [x.id, x.n])), STATUS = Object.fromEntries(LISTS.statuses.map(x => [x.id, x.n]));
+const KIND = id => id === "med" ? nameIn("healthTypes", "course") : nameIn("healthTypes", id);
+const range = h => h.end ? `${dstr(h.start)} تا ${dstr(h.end)}` : `از ${dstr(h.start)}، ادامه دارد`;
+const birdName = id => (DB.get("birds", id) || {}).name || "—";
+const userName = id => (DB.get("users", id) || {}).name || "";
+
+// ---------- pictures ----------
+const ICON = {
+  today: "M12 3v2M12 19v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M3 12h2M19 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
+  birds: "M4 15c3 0 5-2 6-5 1-3 3-5 6-5 2 0 4 2 4 4l-3 1c0 5-4 8-9 8H4zM15 8h.01M10 19l-1 2M13 18l1 3",
+  food: "M5 11h14a7 7 0 0 1-14 0zM8 11c0-3 1.5-5 4-6M12 11c0-2 1-4 3-5M9 7.5c-1-.5-2-.4-3 .3",
+  health: "M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10zM9 11h6M12 8v6",
+  people: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3.5 3.5 0 0 1 0 6.5M18 14c2 .7 3 2.8 3 6",
+  settings: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
+  back: "M9 6l6 6-6 6", plus: "M12 5v14M5 12h14", check: "M5 12.5l4.5 4.5L19 7.5", help: "M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
+  moon: "M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z", pill: "M10.5 20.5a5 5 0 0 1-7-7l6-6a5 5 0 0 1 7 7zM8.5 8.5l7 7",
+  seed: "M12 3c4 3 6 7 6 10a6 6 0 0 1-12 0c0-3 2-7 6-10zM12 9v8",
+};
+const ico = k => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[k]}"/></svg>`;
+/* «پری» the little feather-bird: round body, one wing, a tuft. Colours follow the theme. */
+const mascot = (mood = "") => `<svg class="mascot" viewBox="0 0 64 64" aria-hidden="true">
+  <path d="M33 9c3-4 8-4 9-1-3 0-5 1-6 3" fill="none" stroke="var(--seed)" stroke-width="2.4" stroke-linecap="round"/>
+  <ellipse cx="32" cy="36" rx="20" ry="19" fill="var(--accent)"/>
+  <ellipse cx="34" cy="42" rx="12" ry="10" fill="color-mix(in srgb, var(--accent) 55%, #fff)" opacity=".55"/>
+  <path d="M30 34c-6 0-12 4-14 11 6 1 12-2 15-7" fill="var(--accent2)"/>
+  <circle cx="40" cy="30" r="3.2" fill="var(--bg)"/>${mood === "happy" ? `<path d="M37.5 29.5q2.5-2.5 5 0" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round"/>` : `<circle cx="41" cy="29" r="1" fill="#fff"/>`}
+  <path d="M51 33l7 3-7 3z" fill="var(--seed)"/>
+  <path d="M26 54l-2 5M34 55l1 5" stroke="var(--seed)" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+const ph = (id, cls = "ph") => `<span class="${cls}">${id ? `<img data-photo="${esc(id)}" alt="">` : mascot()}</span>`;
+async function hydrate(root = document) { for (const im of root.querySelectorAll("img[data-photo]")) { const u = await DB.photoUrl(im.dataset.photo); if (u) im.src = u; else im.replaceWith(document.createRange().createContextualFragment(mascot())); } }
+
+// ---------- the frame ----------
+const NAV = [["#/", "today", T.nav.today], ["#/birds", "birds", T.nav.birds], ["#/food", "food", T.nav.food], ["#/health", "health", T.nav.health], ["#/people", "people", T.nav.people]];
+const SYNC = { ok: [T.settings.synced, "ok"], sync: [T.settings.syncing, "busy"], offline: [T.settings.offline, "busy"], error: [T.settings.syncError, "bad"], auth: [T.settings.syncError, "bad"], local: [T.settings.localOnly, ""] };
+function shell(title, body, o = {}) {
+  const h = location.hash || "#/", on = href => href === "#/" ? h === "#/" || h === "" : h.startsWith(href) || (href === "#/birds" && h.startsWith("#/bird/")) || (href === "#/food" && h.startsWith("#/plan/"));
+  const st = SYNC[DB.info().status] || SYNC.local;
+  main().innerHTML = `<div class="app"><nav class="tabs" aria-label="${esc(T.app.name)}"><div class="brand">${mascot()}<span>${esc(T.app.name)}</span></div>
+      ${NAV.map(([href, k, t]) => `<a href="${href}" class="${on(href) ? "on" : ""}"${on(href) ? ' aria-current="page"' : ""}>${ico(k)}<span>${esc(t)}</span></a>`).join("")}</nav>
+    <div class="page"><header class="top">${o.back ? `<button class="ic" data-a="back" aria-label="${esc(T.common.back)}">${ico("back")}</button>` : mascot(o.happy ? "happy" : "")}
+      <h1>${esc(title)}${o.sub ? `<span class="sub">${o.sub}</span>` : ""}</h1>
+      ${o.help && HELP[o.help] ? `<button class="ic" data-a="help" data-k="${o.help}" aria-label="${esc(T.nav.help)}">${ico("help")}</button>` : ""}
+      <a class="ic" href="#/settings" aria-label="${esc(T.settings.title)}، ${esc(st[0])}">${ico("settings")}</a></header>
+      ${body}</div>${o.fab ? `<a class="fab" href="${o.fab}" aria-label="${esc(T.common.add)}">${ico("plus")}</a>` : ""}</div>`;
+  hydrate(main());
+}
+function helpSheet(k) {
+  const H = HELP[k]; if (!H) return;
+  const d = document.createElement("dialog"); d.className = "sheet";
+  d.innerHTML = `<div class="card"><h2>${esc(T.nav.help)}: ${esc(H.t)}</h2>${(H.p || []).map(p => `<p>${esc(p)}</p>`).join("")}
+    ${H.steps && H.steps.length ? `<ol>${H.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol>` : ""}${(H.tips || []).map(s => `<p class="note">${esc(s)}</p>`).join("")}
+    <button class="btn wide" data-x>${esc(T.common.close)}</button></div>`;
+  document.body.append(d); d.showModal(); d.onclose = () => d.remove(); d.onclick = e => { if (e.target === d || e.target.closest("[data-x]")) d.close(); };
+}
+const field = (label, name, val, o = {}) => `<label class="f${o.wide ? " wide" : ""}"><span>${esc(label)}</span>${o.sel != null ? `<select name="${name}">${o.sel}</select>`
+  : o.area ? `<textarea name="${name}">${esc(val)}</textarea>` : `<input name="${name}" value="${esc(val ?? "")}"${o.num ? ' inputmode="decimal" class="num"' : ""}${o.ph ? ` placeholder="${esc(o.ph)}"` : ""}${o.list ? ` list="${o.list}"` : ""}${o.auto ? ` autocomplete="${o.auto}"` : ""}${o.type ? ` type="${o.type}"` : ""}>`}</label>`;
+const dateField = (label, name, d, o = {}) => field(label, name, d ? dstr(d) : "", { ...o, num: 1, ph: "۱۴۰۵/۰۹/۱۹" });
+const readDay = (v, need) => { const s = String(v || "").trim(); if (!s) return need ? null : 0; return J.parse(latin(s)); };
+
+// ---------- today ----------
+function todayView() {
+  const d = day(), birds = DB.all("birds"), L = B.dueToday(DB.all("plans"), DB.all("health"), DB.all("feeds"), DB.all("doses"), d, birds);
+  const done = L.filter(x => x.done).length, F = L.filter(x => x.type === "food"), M = L.filter(x => x.type === "med");
+  const who = x => x.bird ? birdName(x.bird) : x.cage ? nameIn("cages", x.cage) : "—";
+  const item = x => `<div class="due${x.done ? " done" : ""}"><span class="kindic${x.type === "med" ? " med" : ""}">${ico(x.type === "med" ? "pill" : "seed")}</span>
+    <div class="m"><span class="t">${esc(x.type === "food" ? nameIn("foods", x.label) : x.label || "—")}${x.amount !== "" ? `، ${esc(faD(x.amount))} ${esc(nameIn("units", x.unit))}` : ""}</span>
+      <span class="s">${x.bird ? `<a href="#/bird/${esc(x.bird)}">${esc(who(x))}</a>` : esc(who(x))}${x.of > 1 ? `، نوبت ${faD(x.slot + 1)} از ${faD(x.of)}` : ""}${x.done ? `، ${esc(T.today.given)}${x.by ? "، " + esc(userName(x.by)) : ""}${x.at ? "، " + hm(x.at) : ""}` : ""}</span></div>
+    <button class="tick${x.done ? " on" : ""}" data-a="tick" data-type="${x.type}" data-ref="${esc(x.ref)}" data-slot="${x.slot}" data-tick="${esc(x.tick)}" aria-pressed="${x.done}" aria-label="${esc(T.today.given)}">${ico("check")}</button></div>`;
+  const recent = DB.all("health").filter(h => h.kind !== "med" && h.day).sort((a, b) => b.day - a.day || (b.u || 0) - (a.u || 0)).slice(0, 4);
+  const pct = L.length ? Math.round(done / L.length * 100) : 0, all = L.length && done === L.length;
+  shell(T.today.title, `<section class="card hello">${mascot(all ? "happy" : "")}<div class="m" style="flex:1;min-width:0"><b>${dlong(d)}</b>
+      <div class="note" style="margin:0">${L.length ? (all ? esc(T.today.allDone) : `${faD(done)} از ${faD(L.length)} ${esc(T.common.done)}`) : esc(T.today.nothingDue)}</div>
+      ${L.length ? `<div class="prog" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>` : ""}</div></section>
+    ${F.length ? `<section class="card"><h2>${esc(T.today.foodDue)} <small>${faD(F.filter(x => x.done).length)} / ${faD(F.length)}</small></h2>${F.map(item).join("")}</section>` : ""}
+    ${M.length ? `<section class="card"><h2>${esc(T.today.doseDue)} <small>${faD(M.filter(x => x.done).length)} / ${faD(M.length)}</small></h2>${M.map(item).join("")}</section>` : ""}
+    ${!L.length ? `<section class="card"><div class="empty">${mascot()}<p>${esc(T.today.nothingDue)}</p><div class="actions" style="justify-content:center"><a class="btn sm" href="#/plan/new">${esc(T.food.addPlan)}</a><a class="btn sm ghost" href="#/health/new">${esc(T.health.add)}</a></div></div></section>` : ""}
+    ${recent.length ? `<section class="card"><h2>${esc(T.today.latest)}</h2>${recent.map(h => `<a class="row" href="#/health/${esc(h.id)}"><div class="m"><span class="t">${esc(birdName(h.bird))}، ${esc(KIND(h.kind))}${h.kind === "weight" ? `، ${fa(h.weight)} گرم` : ""}</span><span class="s">${when(h.day)}${h.note ? "، " + esc(h.note) : ""}</span></div></a>`).join("")}</section>` : ""}`,
+    { help: "today", happy: all });
+}
+
+// ---------- birds ----------
+const ageStr = b => { const a = B.age(b.hatch, day()); if (!a) return ""; return a.y ? `${faD(a.y)} ${T.common.years}${a.m ? ` و ${faD(a.m)} ${T.common.months}` : ""}` : a.m ? `${faD(a.m)} ${T.common.months}${a.d ? ` و ${faD(a.d)} ${T.common.days}` : ""}` : `${faD(a.d)} ${T.common.days}`; };
+const birdRow = b => `<a class="row" href="#/bird/${esc(b.id)}">${ph(b.photo || (b.photos || [])[0])}<div class="m"><span class="t">${esc(b.name || "—")}${b.status && b.status !== "alive" ? `<em class="tag care">${esc(STATUS[b.status] || b.status)}</em>` : ""}</span>
+  <span class="s">${[b.species && nameIn("species", b.species), b.sex && b.sex !== "u" ? `<b class="sx ${b.sex}">${esc(SEX[b.sex])}</b>` : "", b.cage && nameIn("cages", b.cage), ageStr(b)].filter(Boolean).map(x => x.startsWith("<b") ? x : esc(x)).join("، ") || "&nbsp;"}</span></div></a>`;
+function birdsView() {
+  const f = S.bf || (S.bf = { q: "", species: "", cage: "", sex: "", status: "alive" }), all = DB.all("birds"), L = B.find(all, f);
+  const used = k => [...new Set(all.map(b => b[k]).filter(Boolean))].map(id => ({ id, n: nameIn(k === "species" ? "species" : "cages", id) }));
+  shell(T.birds.title, `<input class="search" id="bq" type="search" placeholder="${esc(T.birds.searchPh)}" value="${esc(f.q)}" aria-label="${esc(T.common.search)}">
+    <div class="chips">${[["", T.common.all], ...LISTS.sexes.map(x => [x.id, x.n])].map(([k, t]) => `<button class="chip${f.sex === k ? " on" : ""}" data-a="bsex" data-k="${k}">${esc(t)}</button>`).join("")}</div>
+    <div class="grid" style="grid-template-columns:repeat(3,1fr)"><label class="f"><span>${esc(T.birds.bySpecies)}</span><select data-bf="species">${opts(used("species"), f.species, T.common.all)}</select></label>
+      <label class="f"><span>${esc(T.birds.byCage)}</span><select data-bf="cage">${opts(used("cage"), f.cage, T.common.all)}</select></label>
+      <label class="f"><span>${esc(T.birds.byStatus)}</span><select data-bf="status">${opts(LISTS.statuses, f.status, T.common.all)}</select></label></div>
+    <section class="card">${L.length ? `<h2>${faD(L.length)} ${esc(T.birds.count)}</h2><div class="blist">${L.map(birdRow).join("")}</div>`
+      : `<div class="empty">${mascot()}<p>${esc(all.length ? T.birds.noMatch : T.birds.noBirds)}</p>${all.length ? "" : `<a class="btn pri" href="#/bird/new">${esc(T.birds.add)}</a>`}</div>`}</section>`,
+    { help: "birds", fab: "#/bird/new" });
+  const q = $("#bq"); q.oninput = () => { f.q = q.value; const p = q.selectionStart; birdsView(); const n = $("#bq"); n.focus(); n.setSelectionRange(p, p); };
+  for (const s of main().querySelectorAll("[data-bf]")) s.onchange = () => { f[s.dataset.bf] = s.value; birdsView(); };
+}
+function weightChart(W) {
+  if (W.length < 2) return W.length ? `<p class="note">${esc(T.health.lastWeight)}: <b>${fa(W[0].w)} گرم</b>، ${dstr(W[0].day)}</p>` : "";
+  const w = 340, h = 150, pl = 34, pr = 10, pt = 12, pb = 24, xs = W.map(x => x.day), ys = W.map(x => x.w);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), lo = Math.min(...ys), hi = Math.max(...ys), pad = (hi - lo) * .15 || 1, y0 = lo - pad, y1 = hi + pad;
+  const X = d => pl + (x1 === x0 ? (w - pl - pr) / 2 : (x1 - d) / (x1 - x0) * (w - pl - pr)), Y = v => pt + (y1 - v) / (y1 - y0) * (h - pt - pb); // newest on the left (RTL)
+  const pts = W.map(p => `${X(p.day).toFixed(1)},${Y(p.w).toFixed(1)}`);
+  const last = W[W.length - 1];
+  return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(T.health.weightChart)}">
+    ${[y1 - pad, (y0 + y1) / 2, y0 + pad].map(v => `<line class="gl" x1="${pl}" x2="${w - pr}" y1="${Y(v)}" y2="${Y(v)}"/><text x="${pl - 6}" y="${Y(v) + 4}" text-anchor="end">${fa(v)}</text>`).join("")}
+    <polygon class="ar" points="${pts.join(" ")} ${X(last.day).toFixed(1)},${h - pb} ${X(W[0].day).toFixed(1)},${h - pb}"/>
+    <polyline class="ln" points="${pts.join(" ")}"/>${W.map(p => `<circle cx="${X(p.day).toFixed(1)}" cy="${Y(p.w).toFixed(1)}" r="3.5"/>`).join("")}
+    <text x="${X(W[0].day)}" y="${h - 6}" text-anchor="middle">${dstr(W[0].day)}</text><text x="${X(last.day)}" y="${h - 6}" text-anchor="middle">${dstr(last.day)}</text></svg>
+    <p class="note">${esc(T.health.lastWeight)}: <b>${fa(last.w)} گرم</b>${W.length > 1 ? ` (${last.diff > 0 ? "+" : ""}${fa(last.diff)})` : ""}، ${dstr(last.day)}</p>`;
+}
+function birdView(id) {
+  const b = DB.get("birds", id); if (!b) return go("#/birds");
+  const photos = [...new Set([b.photo, ...(b.photos || [])].filter(Boolean))], cur = S.bph && photos.includes(S.bph) ? S.bph : photos[0];
+  const F = B.family(DB.all("birds"), id), H = B.healthOf(DB.all("health"), id), P = B.planFor(DB.all("plans"), b), W = B.weights(DB.all("health"), id), d = day();
+  const fam = (lab, x) => x ? `<a href="#/bird/${esc(x.id)}"><small>${esc(lab)}</small><b>${esc(x.name || "—")}</b></a>` : `<div><small>${esc(lab)}</small><b class="note" style="margin:0">${esc(T.bird.noParent)}</b></div>`;
+  const ev = h => { const c = h.kind === "med" ? B.course(h, d, DB.all("doses")) : null, cls = h.kind === "med" ? "care" : h.kind === "weight" ? "seed" : "";
+    return `<a class="ev ${cls}" href="#/health/${esc(h.id)}" style="display:block"><span class="t">${esc(KIND(h.kind))}${h.kind === "med" && h.med ? "، " + esc(h.med) : ""}${h.kind === "weight" ? `، ${fa(h.weight)} گرم` : ""}
+      ${c ? (c.active ? `<em class="tag care">${esc(T.health.ongoing)}</em>` : c.ended ? `<em class="tag">${esc(T.health.finished)}</em>` : "") : ""}</span>
+      <span class="s" style="display:block">${h.kind === "med" ? `${range(h)}${c && c.active && c.left != null ? `، ${faD(c.left)} ${esc(T.health.daysLeft)}` : ""}` : when(h.day)}${h.note ? "، " + esc(h.note) : ""}</span></a>`; };
+  shell(b.name || "—", `<div class="hero${cur ? "" : " empty"}">${cur ? `<img data-photo="${esc(cur)}" alt="${esc(b.name || "")}">` : mascot()}</div>
+    <div class="thumbs">${photos.map(p => `<button data-a="bph" data-k="${esc(p)}" class="${p === cur ? "on" : ""}" aria-label="${esc(T.common.photo)}"><img data-photo="${esc(p)}" alt=""></button>`).join("")}
+      <label class="add" aria-label="${esc(T.common.addPhoto)}">+<input type="file" accept="image/*" id="bpadd" hidden></label></div>
+    <section class="card"><div class="kv"><span>${esc(T.bird.species)}</span><b>${esc(nameIn("species", b.species) || "—")}</b></div>
+      <div class="kv"><span>${esc(T.bird.sex)}</span><b class="sx ${b.sex || "u"}">${esc(SEX[b.sex || "u"])}</b></div>
+      ${b.ring ? `<div class="kv"><span>${esc(T.bird.ring)}</span><b class="num">${esc(faD(b.ring))}</b></div>` : ""}${b.color ? `<div class="kv"><span>${esc(T.bird.color)}</span><b>${esc(b.color)}</b></div>` : ""}
+      <div class="kv"><span>${esc(T.bird.age)}</span><b>${b.hatch ? `${ageStr(b) || "—"} <small class="note">(${dstr(b.hatch)})</small>` : esc(T.bird.ageUnknown)}</b></div>
+      ${b.cage ? `<div class="kv"><span>${esc(T.bird.cage)}</span><b>${esc(nameIn("cages", b.cage))}</b></div>` : ""}
+      <div class="kv"><span>${esc(T.bird.status)}</span><b>${esc(STATUS[b.status || "alive"])}</b></div>
+      ${b.notes ? `<p class="note" style="white-space:pre-wrap">${esc(b.notes)}</p>` : ""}
+      <div class="actions"><a class="btn sm" href="#/bird/${esc(id)}/edit">${esc(T.common.edit)}</a><a class="btn sm ghost" href="#/health/new?bird=${esc(id)}">${esc(T.health.add)}</a></div></section>
+    <section class="card"><h2>${esc(T.bird.family)}</h2><div class="fam">${fam(T.bird.father, F.father)}${fam(T.bird.mother, F.mother)}</div>
+      ${F.children.length ? `<h2 style="margin-top:12px">${esc(T.bird.children)} <small>${faD(F.children.length)}</small></h2>${F.children.map(birdRow).join("")}` : ""}</section>
+    <section class="card"><h2>${esc(T.health.weightChart)}</h2>${weightChart(W) || `<p class="note">—</p>`}
+      <form id="wq" class="grid" style="grid-template-columns:1fr auto;align-items:end">${field(T.health.weight, "w", "", { num: 1 })}<button class="btn">${esc(T.common.add)}</button></form></section>
+    <section class="card"><h2>${esc(T.bird.food)}</h2>${P.length ? P.map(planRow).join("") : `<p class="note">${esc(T.food.noPlans)}</p>`}
+      <a class="btn sm ghost" href="#/plan/new?bird=${esc(id)}">${esc(T.food.addPlan)}</a></section>
+    <section class="card"><h2>${esc(T.bird.health)}</h2>${H.length ? `<div class="timeline">${H.map(ev).join("")}</div>` : `<p class="note">${esc(T.health.noEvents)}</p>`}</section>`,
+    { back: 1, help: "bird", sub: esc([nameIn("species", b.species), b.ring && faD(b.ring)].filter(Boolean).join("، ")) });
+  $("#bpadd").onchange = async e => { const fl = e.target.files[0]; if (!fl) return; try { const pid = await DB.addPhoto(fl); const x = DB.get("birds", id); DB.save("birds", { ...x, photo: x.photo || pid, photos: [...(x.photos || []), pid] }); S.bph = pid; birdView(id); } catch { toast("—", 1); } };
+  $("#wq").onsubmit = e => { e.preventDefault(); const w = num(e.target.w.value); if (!(w > 0)) return toast(T.common.required, 1); DB.save("health", { bird: id, kind: "weight", day: day(), weight: w }); toast(T.common.saved); birdView(id); };
+}
+function birdForm(id) {
+  const old = id === "new" ? null : DB.get("birds", id); if (id !== "new" && !old) return go("#/birds");
+  if (!S.bfm || S.bfm.for !== id) S.bfm = { for: id, photos: [...new Set([old && old.photo, ...((old && old.photos) || [])].filter(Boolean))] };
+  const b = old || { sex: "u", status: "alive" }, others = DB.all("birds").filter(x => x.id !== id).sort((a, c) => String(a.name).localeCompare(String(c.name), "fa"));
+  const par = sex => opts(others.filter(x => !x.sex || x.sex === "u" || x.sex === sex).map(x => ({ id: x.id, n: x.name + (x.ring ? "، " + faD(x.ring) : "") })), sex === "m" ? b.father : b.mother, T.bird.noParent);
+  const thumbs = () => S.bfm.photos.map((p, i) => `<button type="button" data-a="fph" data-i="${i}" aria-label="${esc(T.common.del)}"><img data-photo="${esc(p)}" alt=""></button>`).join("");
+  shell(old ? T.bird.editBird : T.bird.newBird, `<form id="bf" class="card" novalidate>
+      <div class="thumbs" id="fphs">${thumbs()}</div>
+      <div class="pickph"><label class="btn sm">${esc(T.common.camera)}<input type="file" accept="image/*" capture="environment" data-ph hidden></label><label class="btn sm ghost">${esc(T.common.gallery)}<input type="file" accept="image/*" multiple data-ph hidden></label></div>
+      <div class="grid" style="margin-top:12px">${field(T.bird.name, "name", b.name, { wide: 1 })}
+        ${field(T.bird.species, "species", "", { sel: opts(listOf("species"), b.species, "—") })}
+        ${field(T.bird.sex, "sex", "", { sel: opts(LISTS.sexes, b.sex || "u") })}
+        ${field(T.bird.ring, "ring", b.ring ? faD(b.ring) : "", { num: 1 })}${field(T.bird.color, "color", b.color)}
+        ${dateField(T.bird.hatch, "hatch", b.hatch)}${field(T.bird.cage, "cage", "", { sel: opts(listOf("cages"), b.cage, "—") })}
+        ${field(T.bird.father, "father", "", { sel: par("m") })}${field(T.bird.mother, "mother", "", { sel: par("f") })}
+        ${field(T.bird.status, "status", "", { sel: opts(LISTS.statuses, b.status || "alive"), wide: 1 })}
+        ${field(T.bird.notes, "notes", b.notes, { area: 1, wide: 1 })}</div>
+      <p class="err" id="berr"></p>
+      <div class="actions"><button class="btn pri">${esc(T.common.save)}</button><button type="button" class="btn ghost" data-a="back">${esc(T.common.cancel)}</button>${old ? `<button type="button" class="btn danger" data-a="del" data-c="birds" data-id="${esc(id)}">${esc(T.common.del)}</button>` : ""}</div></form>
+    ${!listOf("cages").length ? `<p class="note">${esc(HELP.form.tips[0])}</p>` : ""}`, { back: 1, help: "form" });
+  for (const inp of main().querySelectorAll("[data-ph]")) inp.onchange = async e => { for (const fl of e.target.files) { try { S.bfm.photos.push(await DB.addPhoto(fl)); } catch {} } $("#fphs").innerHTML = thumbs(); hydrate($("#fphs")); e.target.value = ""; };
+  $("#bf").onsubmit = e => { e.preventDefault(); const f = e.target, err = $("#berr");
+    const name = f.name.value.trim(); if (!name) { err.textContent = `${T.bird.name}: ${T.common.required}`; return f.name.focus(); }
+    const hatch = readDay(f.hatch.value); if (hatch === null) { err.textContent = `${T.bird.hatch}: ۱۴۰۵/۰۹/۱۹`; return f.hatch.focus(); }
+    const rec = DB.save("birds", { ...(old || {}), name, species: f.species.value, sex: f.sex.value, ring: latin(f.ring.value.trim()), color: f.color.value.trim(), hatch: hatch || 0,
+      cage: f.cage.value, father: f.father.value, mother: f.mother.value, status: f.status.value, notes: f.notes.value.trim(), photo: S.bfm.photos[0] || "", photos: S.bfm.photos });
+    S.bfm = null; toast(T.common.saved); go("#/bird/" + rec.id); };
+}
+
+// ---------- food ----------
+const planWho = p => p.bird ? birdName(p.bird) : p.cage ? nameIn("cages", p.cage) : "—";
+const planFreq = p => `${(+p.every || 1) > 1 ? `هر ${faD(p.every)} روز` : T.food.daily}${(+p.times || 1) > 1 ? `، ${faD(p.times)} ${T.common.times}` : ""}`;
+const planRow = p => `<a class="row" href="#/plan/${esc(p.id)}"><span class="kindic">${ico("seed")}</span><div class="m"><span class="t">${esc(nameIn("foods", p.food) || "—")}${p.amount ? `، ${esc(faD(p.amount))} ${esc(nameIn("units", p.unit))}` : ""}${p.off ? `<em class="tag">${esc(T.food.paused)}</em>` : ""}</span>
+  <span class="s">${esc(planWho(p))}، ${esc(planFreq(p))}${p.end ? `، تا ${dstr(p.end)}` : ""}</span></div></a>`;
+function foodView() {
+  const L = DB.all("plans").sort((a, b) => planWho(a).localeCompare(planWho(b), "fa")), on = L.filter(p => !p.off), off = L.filter(p => p.off);
+  shell(T.food.title, `${L.length ? `<section class="card"><h2>${esc(T.food.active)} <small>${faD(on.length)}</small></h2>${on.map(planRow).join("") || `<p class="note">—</p>`}</section>
+      ${off.length ? `<section class="card"><h2>${esc(T.food.paused)} <small>${faD(off.length)}</small></h2>${off.map(planRow).join("")}</section>` : ""}`
+    : `<section class="card"><div class="empty">${mascot()}<p>${esc(T.food.noPlans)}</p><a class="btn pri" href="#/plan/new">${esc(T.food.addPlan)}</a></div></section>`}`,
+    { help: "food", fab: "#/plan/new" });
+}
+function planForm(id, P) {
+  const old = id === "new" ? null : DB.get("plans", id); if (id !== "new" && !old) return go("#/food");
+  const p = old || { bird: P.get("bird") || "", cage: P.get("cage") || "", times: 1, every: 1, start: day(), unit: "g" };
+  const tgt = S.pt && S.pt.for === id ? S.pt.k : p.cage && !p.bird ? "cage" : "bird"; S.pt = { for: id, k: tgt };
+  const birds = DB.all("birds").filter(b => (b.status || "alive") === "alive").sort((a, b) => String(a.name).localeCompare(String(b.name), "fa")).map(b => ({ id: b.id, n: b.name }));
+  shell(old ? T.common.edit + "، " + T.food.plans : T.food.addPlan.replace("+ ", ""), `<form id="pf" class="card" novalidate>
+      <div class="seg" role="group">${[["bird", T.food.forBird], ["cage", T.food.forCage]].map(([k, t]) => `<button type="button" data-a="ptgt" data-k="${k}" class="${tgt === k ? "on" : ""}" aria-pressed="${tgt === k}">${esc(t)}</button>`).join("")}</div>
+      <div class="grid">${tgt === "bird" ? field(T.food.forBird, "bird", "", { sel: opts(birds, p.bird, "—"), wide: 1 }) : field(T.food.forCage, "cage", "", { sel: opts(listOf("cages"), p.cage, "—"), wide: 1 })}
+        ${field(T.food.item, "food", "", { sel: opts(listOf("foods"), p.food, "—"), wide: 1 })}
+        ${field(T.food.amount, "amount", p.amount ? faD(p.amount) : "", { num: 1 })}${field(T.food.unit, "unit", "", { sel: opts(listOf("units"), p.unit) })}
+        ${field(T.food.timesPerDay, "times", faD(p.times || 1), { num: 1 })}${field(T.food.everyNDays, "every", faD(p.every || 1), { num: 1 })}
+        ${dateField(T.food.start, "start", p.start)}${dateField(T.food.end, "end", p.end, { ph: T.food.noEnd })}
+        <label class="f wide" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" name="off"${p.off ? " checked" : ""} style="width:auto"><span>${esc(T.food.paused)}</span></label></div>
+      <p class="err" id="perr"></p>
+      <div class="actions"><button class="btn pri">${esc(T.common.save)}</button><button type="button" class="btn ghost" data-a="back">${esc(T.common.cancel)}</button>${old ? `<button type="button" class="btn danger" data-a="del" data-c="plans" data-id="${esc(id)}">${esc(T.common.del)}</button>` : ""}</div></form>
+    ${tgt === "cage" && !listOf("cages").length ? `<p class="note">${esc(HELP.form.tips[0])}</p>` : ""}`, { back: 1, help: "food" });
+  $("#pf").onsubmit = e => { e.preventDefault(); const f = e.target, err = $("#perr"), who = tgt === "bird" ? f.bird.value : f.cage.value;
+    if (!who) return err.textContent = `${tgt === "bird" ? T.food.forBird : T.food.forCage}: ${T.common.required}`;
+    if (!f.food.value) return err.textContent = `${T.food.item}: ${T.common.required}`;
+    const start = readDay(f.start.value, 1), end = readDay(f.end.value); if (!start) return err.textContent = `${T.food.start}: ۱۴۰۵/۰۹/۱۹`; if (end === null || (end && end < start)) return err.textContent = `${T.food.end}: ۱۴۰۵/۰۹/۱۹`;
+    DB.save("plans", { ...(old || {}), bird: tgt === "bird" ? who : "", cage: tgt === "cage" ? who : "", food: f.food.value, amount: num(f.amount.value) || "", unit: f.unit.value,
+      times: Math.max(1, Math.round(num(f.times.value)) || 1), every: Math.max(1, Math.round(num(f.every.value)) || 1), start, end: end || 0, off: f.off.checked });
+    S.pt = null; toast(T.common.saved); back(); };
+}
+
+// ---------- health ----------
+function healthView() {
+  const d = day(), k = S.hk || "all", H = DB.all("health"), doses = DB.all("doses");
+  const C = H.filter(h => h.kind === "med").map(h => ({ h, c: B.course(h, d, doses) })).sort((a, b) => (b.c.active - a.c.active) || (b.h.start || 0) - (a.h.start || 0));
+  const E = H.filter(h => h.kind !== "med").sort((a, b) => (b.day || 0) - (a.day || 0) || (b.u || 0) - (a.u || 0));
+  const card = ({ h, c }) => `<a class="row" href="#/health/${esc(h.id)}"><span class="kindic med">${ico("pill")}</span><div class="m"><span class="t">${esc(birdName(h.bird))}، ${esc(h.med || "—")}${c.active ? `<em class="tag care">${esc(T.health.ongoing)}</em>` : c.ended ? `<em class="tag">${esc(T.health.finished)}</em>` : `<em class="tag seed">${dstr(h.start)}</em>`}</span>
+    <span class="s">${range(h)}، ${faD(h.perDay || 1)} ${esc(T.common.times)} در روز${c.active ? (c.open ? `، روز ${faD(c.day)}` : `، روز ${faD(c.day)} از ${faD(c.days)}`) : ""}${c.doses && !c.open ? `، ${faD(c.given || 0)} از ${faD(c.doses)} ${esc(T.health.dose)}` : ""}${c.active && c.left != null ? `، ${faD(c.left)} ${esc(T.health.daysLeft)}` : ""}</span>
+    ${c.doses && !c.open ? `<div class="prog"><i style="width:${Math.min(100, Math.round((c.given || 0) / c.doses * 100))}%"></i></div>` : ""}</div></a>`;
+  const evRow = h => `<a class="row" href="#/health/${esc(h.id)}"><div class="m"><span class="t">${esc(birdName(h.bird))}، ${esc(KIND(h.kind))}${h.kind === "weight" ? `، ${fa(h.weight)} گرم` : ""}</span><span class="s">${when(h.day)}${h.note ? "، " + esc(h.note) : ""}</span></div></a>`;
+  shell(T.health.title, `<div class="seg" role="group">${[["all", T.common.all], ["course", T.health.course], ["event", T.health.event]].map(([x, t]) => `<button data-a="hk" data-k="${x}" class="${k === x ? "on" : ""}" aria-pressed="${k === x}">${esc(t)}</button>`).join("")}</div>
+    ${k !== "event" && C.length ? `<section class="card"><h2>${esc(T.health.course)} <small>${faD(C.filter(x => x.c.active).length)} ${esc(T.health.ongoing)}</small></h2>${C.map(card).join("")}</section>` : ""}
+    ${k !== "course" && E.length ? `<section class="card"><h2>${esc(T.health.event)}</h2>${E.slice(0, 200).map(evRow).join("")}</section>` : ""}
+    ${(k === "course" ? !C.length : k === "event" ? !E.length : !H.length) ? `<section class="card"><div class="empty">${mascot()}<p>${esc(T.health.noEvents)}</p><a class="btn pri" href="#/health/new">${esc(T.health.add)}</a></div></section>` : ""}
+    <p class="note">${esc(HELP.health.tips[0])}</p>`, { help: "health", fab: "#/health/new" });
+}
+function healthForm(id, P) {
+  const old = id === "new" ? null : DB.get("health", id); if (id !== "new" && !old) return go("#/health");
+  const h = old || { bird: P.get("bird") || "", kind: P.get("kind") || "sick", day: day(), start: day(), perDay: 1 };
+  const kind = S.hf && S.hf.for === id ? S.hf.kind : h.kind === "med" ? "course" : h.kind; S.hf = { for: id, kind };
+  const birds = DB.all("birds").sort((a, b) => String(a.name).localeCompare(String(b.name), "fa")).map(b => ({ id: b.id, n: b.name }));
+  const isC = kind === "course";
+  shell(old ? T.common.edit + "، " + T.health.title : T.health.add.replace("+ ", ""), `<form id="hf" class="card" novalidate>
+      <div class="grid">${field(T.bird.pickBird, "bird", "", { sel: opts(birds, h.bird, "—"), wide: 1 })}
+        ${field(T.health.type, "kind", "", { sel: opts(listOf("healthTypes"), kind), wide: 1 })}
+        ${isC ? `${field(T.health.medicine, "med", h.med, { wide: 1, list: "medl" })}<datalist id="medl">${listOf("meds").map(m => `<option value="${esc(m.n)}">`).join("")}</datalist>
+          ${field(T.health.dose, "dose", h.dose, { ph: T.common.optional })}${field(T.health.perDay, "perDay", faD(h.perDay || 1), { num: 1 })}
+          ${dateField(T.health.start, "start", h.start)}${dateField(T.health.end, "end", h.end, { ph: "ادامه دارد" })}`
+        : `${dateField(T.common.date, "day", h.day)}${kind === "weight" ? field(T.health.weight, "weight", h.weight ? faD(h.weight) : "", { num: 1 }) : ""}`}
+        ${field(T.common.notes, "note", h.note, { area: 1, wide: 1 })}</div>
+      ${isC ? `<p class="note">${esc(HELP.health.steps[1])}</p>` : ""}
+      <p class="err" id="herr"></p>
+      <div class="actions"><button class="btn pri">${esc(T.common.save)}</button><button type="button" class="btn ghost" data-a="back">${esc(T.common.cancel)}</button>${old ? `<button type="button" class="btn danger" data-a="del" data-c="health" data-id="${esc(id)}">${esc(T.common.del)}</button>` : ""}</div></form>
+    <p class="note">${esc(HELP.health.tips[0])}</p>`, { back: 1, help: "health" });
+  const f = $("#hf"); f.kind.onchange = () => { S.hf.kind = f.kind.value; const keep = { bird: f.bird.value, note: f.note.value }; healthForm(id, P); const g = $("#hf"); g.bird.value = keep.bird; g.note.value = keep.note; };
+  f.onsubmit = e => { e.preventDefault(); const err = $("#herr");
+    if (!f.bird.value) return err.textContent = `${T.bird.pickBird}: ${T.common.required}`;
+    const base = { ...(old || {}), bird: f.bird.value, note: f.note.value.trim() };
+    if (isC) { const start = readDay(f.start.value, 1), end = readDay(f.end.value);
+      if (!f.med.value.trim()) return err.textContent = `${T.health.medicine}: ${T.common.required}`;
+      if (!start) return err.textContent = `${T.health.start}: ۱۴۰۵/۰۹/۱۹`; if (end === null || (end && end < start)) return err.textContent = `${T.health.end}: ۱۴۰۵/۰۹/۱۹`;
+      DB.save("health", { ...base, kind: "med", med: f.med.value.trim(), dose: f.dose.value.trim(), perDay: Math.max(1, Math.round(num(f.perDay.value)) || 1), start, end: end || 0, day: start }); }
+    else { const d = readDay(f.day.value, 1); if (!d) return err.textContent = `${T.common.date}: ۱۴۰۵/۰۹/۱۹`;
+      const w = kind === "weight" ? num(f.weight.value) : 0; if (kind === "weight" && !(w > 0)) return err.textContent = `${T.health.weight}: ${T.common.required}`;
+      DB.save("health", { ...base, kind, day: d, ...(kind === "weight" ? { weight: w } : {}) }); }
+    S.hf = null; toast(T.common.saved); back(); };
+}
+
+// ---------- people ----------
+function peopleView() {
+  const u = DB.me(), L = DB.all("users").sort((a, b) => (a.id === u.id ? -1 : b.id === u.id ? 1 : String(a.name).localeCompare(String(b.name), "fa")));
+  const lastBy = id => { let m = 0; for (const c of ["birds", "plans", "feeds", "health", "doses"]) for (const r of DB.all(c)) if (r.by === id && (r.u || 0) > m) m = r.u; return m; };
+  shell(T.people.title, `<section class="card">${L.map(x => { const t = lastBy(x.id); return `<div class="row"><span class="ph" style="width:42px;height:42px;border-radius:50%;font-weight:800;color:var(--accent)">${esc([...String(x.name)][0] || "؟")}</span>
+      <div class="m"><span class="t">${esc(x.name)}${x.id === u.id ? `<em class="tag ok">${esc(T.people.me)}</em>` : ""}${x.off ? `<em class="tag care">${esc(T.people.off)}</em>` : ""}</span><span class="s">${t ? `${esc(T.people.lastSeen)}: ${dstr(J.dayOf(new Date(t)))}، ${hm(t)}` : "&nbsp;"}</span></div>
+      <button class="btn sm ghost" data-a="upass" data-id="${esc(x.id)}">${esc(T.people.changePassword)}</button></div>`; }).join("")}</section>
+    <form id="uf" class="card" novalidate autocomplete="off"><h2>${esc(T.people.add)}</h2><div class="grid">${field(T.people.name, "n", "", { auto: "off" })}${field(T.people.password, "p", "", { type: "password", auto: "new-password" })}</div>
+      <p class="err" id="uerr"></p><button class="btn pri wide">${esc(T.common.add)}</button></form>
+    <div class="actions"><button class="btn danger wide" data-a="logout">${esc(T.people.signOut)} (${esc(u.name)})</button></div>`, { help: "people" });
+  $("#uf").onsubmit = async e => { e.preventDefault(); const f = e.target, err = $("#uerr");
+    if (!f.n.value.trim() || !f.p.value) return err.textContent = `${T.people.name} / ${T.people.password}: ${T.common.required}`;
+    try { await DB.addUser(f.n.value, f.p.value); toast(T.common.saved); peopleView(); } catch (x) { err.textContent = /taken/.test(x.message) ? `«${f.n.value.trim()}» ${T.common.more}?` : x.message; } };
+}
+
+// ---------- sign-in ----------
+function gateView() {
+  const first = !DB.hasUsers(), L = DB.all("users").filter(u => !u.off), last = lsGet("lastUser"), pre = (L.find(u => u.id === last) || (L.length === 1 ? L[0] : {})).name || "";
+  main().innerHTML = `<div class="gate"><div class="gbox">${mascot("happy")}<h1>${esc(T.app.name)}</h1>
+    <p class="note">${esc(first ? T.people.add.replace("+ ", "") : T.people.whoAreYou)}</p>
+    ${!first && L.length > 1 ? `<div class="users">${L.map(u => `<button type="button" class="chip${u.name === pre ? " on" : ""}" data-a="pickuser" data-n="${esc(u.name)}">${esc(u.name)}</button>`).join("")}</div>` : ""}
+    <form id="lg" class="card" novalidate>${field(T.people.name, "n", pre, { auto: "username" })}${field(T.people.password, "p", "", { type: "password", auto: first ? "new-password" : "current-password" })}
+      <p class="err" id="lerr"></p><button class="btn pri wide">${esc(first ? T.common.save : T.people.signIn)}</button></form>
+    ${first ? `<p class="note">${esc(HELP.people.p[0])}</p>` : ""}
+    <button class="btn ghost sm" data-a="theme">${ico("moon")} ${esc(T.settings.theme)}</button></div></div>`;
+  const f = $("#lg"); (pre ? f.p : f.n).focus();
+  f.onsubmit = async e => { e.preventDefault(); const err = $("#lerr"), b = f.querySelector("button"); if (!f.n.value.trim() || !f.p.value) return err.textContent = T.common.required;
+    b.disabled = true;
+    try { const u = first ? await DB.addUser(f.n.value, f.p.value) : await DB.login(f.n.value, f.p.value);
+      if (!u) { b.disabled = false; return err.textContent = T.people.wrong; }
+      if (first && !DB.me()) await DB.login(f.n.value, f.p.value);
+      lsSet("lastUser", u.id); go("#/"); render(); } catch (x) { b.disabled = false; err.textContent = x.message; } };
+}
+
+// ---------- settings ----------
+function settingsView() {
+  const i = DB.info(), st = SYNC[i.status] || SYNC.local, th = document.documentElement.dataset.theme || "dark";
+  shell(T.settings.title, `<section class="card"><h2>${esc(T.settings.theme)}</h2><div class="seg" role="group">${[["dark", "تیره"], ["light", "روشن"]].map(([k, t]) => `<button data-a="theme" data-k="${k}" class="${th === k ? "on" : ""}" aria-pressed="${th === k}">${t}</button>`).join("")}</div></section>
+    <section class="card"><h2>${esc(T.settings.sync)}</h2><div class="kv"><span>${esc(T.common.at)}</span><b><i class="sdot ${st[1]}"></i> ${esc(st[0])}</b></div>
+      ${i.lastSync ? `<div class="kv"><span>${esc(T.settings.synced)}</span><b>${dstr(J.dayOf(new Date(i.lastSync)))}، ${hm(Date.parse(i.lastSync))}</b></div>` : ""}
+      ${i.waiting ? `<div class="kv"><span>${esc(T.today.pending)}</span><b>${faD(i.waiting)}</b></div>` : ""}
+      ${i.connected ? `<div class="actions"><button class="btn sm" data-a="syncnow">${esc(T.settings.syncNow)}</button><button class="btn sm ghost" data-a="joincopy">لینک گوشی تازه</button></div>
+        <p class="note">لینک گوشی تازه کلید دسترسی به اطلاعات است؛ فقط به گوشی‌های خانواده بدهید.</p>`
+      : `<form id="kf" class="grid" style="grid-template-columns:1fr auto;align-items:end" novalidate>${field("کلید گیت‌هاب", "k", "", { type: "password", auto: "off" })}<button class="btn">${esc(T.common.save)}</button></form><p class="err" id="kerr"></p>`}</section>
+    <section class="card"><h2>${esc(T.settings.lists)}</h2>${Object.keys(LK).map(k => `<a class="row" href="#/list/${k}"><div class="m"><span class="t">${esc(LNAME[k])}</span><span class="s">${faD(listOf(k).length)}</span></div></a>`).join("")}</section>
+    <section class="card"><h2>${esc(T.settings.backup)}</h2><div class="actions"><button class="btn sm" data-a="export">${esc(T.settings.exportFile)}</button><label class="btn sm ghost">${esc(T.settings.importFile)}<input type="file" accept="application/json,.json" id="imp" hidden></label></div></section>`,
+    { help: "settings", back: 1 });
+  const kf = $("#kf"); if (kf) kf.onsubmit = async e => { e.preventDefault(); try { await DB.connect(kf.k.value); toast(T.common.saved); settingsView(); } catch { $("#kerr").textContent = T.settings.syncError; } };
+  $("#imp").onchange = async e => { const fl = e.target.files[0]; if (!fl) return; try { await DB.importAll(fl); toast(T.common.saved); } catch { toast(T.settings.syncError, 1); } settingsView(); };
+}
+function listView(k) {
+  if (!LK[k]) return go("#/settings");
+  const L = listOf(k), mine = new Set(own(k).map(x => x.id));
+  shell(LNAME[k], `<section class="card">${L.length ? L.map(x => `<div class="row"><div class="m"><span class="t">${esc(x.n)}</span></div><button class="btn sm ghost" data-a="lhide" data-k="${k}" data-id="${esc(x.id)}">${esc(T.common.del)}</button></div>`).join("") : `<p class="empty">${esc(T.common.empty)}</p>`}</section>
+    <form id="lf" class="card grid" style="grid-template-columns:1fr auto;align-items:end" novalidate>${field(T.settings.addItem.replace("+ ", ""), "n", "")}<button class="btn pri">${esc(T.common.add)}</button></form>`, { back: 1, help: "settings" });
+  void mine;
+  $("#lf").onsubmit = e => { e.preventDefault(); const n = e.target.n.value.trim(); if (!n) return; if (listOf(k).some(x => x.n === n)) return toast(n, 1);
+    const r = DB.get("lists", k) || { id: k, items: [] }; DB.save("lists", { ...r, id: k, items: [...(r.items || []).filter(x => x.n !== n), { id: "x" + DB.newId(), n }] }); listView(k); };
+}
+
+// ---------- taps ----------
+function back() { if (history.length > 1) history.back(); else go("#/"); }
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-a]"); if (!b) return; const a = b.dataset.a, id = b.dataset.id;
+  switch (a) {
+    case "back": S.bfm = S.pt = S.hf = null; back(); break;
+    case "help": helpSheet(b.dataset.k); break;
+    case "theme": { const t = b.dataset.k || (document.documentElement.dataset.theme === "light" ? "dark" : "light"); document.documentElement.dataset.theme = t; lsSet("theme", t);
+      try { localStorage.setItem("birds.theme", t); } catch {} $('meta[name="theme-color"]').content = t === "light" ? "#f4f2ea" : "#121a18"; render(); break; }
+    case "tick": { const type = b.dataset.type, col = type === "med" ? "doses" : "feeds", ref = b.dataset.ref, slot = +b.dataset.slot;
+      if (b.dataset.tick) DB.remove(col, b.dataset.tick); else DB.save(col, { [type === "med" ? "health" : "plan"]: ref, day: day(), slot, at: Date.now() });
+      todayView(); break; }
+    case "bsex": S.bf.sex = b.dataset.k; birdsView(); break;
+    case "bph": S.bph = b.dataset.k; birdView(location.hash.split("/")[2]); break;
+    case "fph": if (confirm(T.common.confirmDel)) { S.bfm.photos.splice(+b.dataset.i, 1); $("#fphs").innerHTML = S.bfm.photos.map((p, i) => `<button type="button" data-a="fph" data-i="${i}"><img data-photo="${esc(p)}" alt=""></button>`).join(""); hydrate($("#fphs")); } break;
+    case "ptgt": S.pt.k = b.dataset.k; planForm(location.hash.split("/")[2].split("?")[0], new URLSearchParams(location.hash.split("?")[1] || "")); break;
+    case "hk": S.hk = b.dataset.k; healthView(); break;
+    case "del": if (confirm(T.common.confirmDel)) { DB.remove(b.dataset.c, id); S.bfm = S.pt = S.hf = null; toast(T.common.deleted); go({ birds: "#/birds", plans: "#/food", health: "#/health" }[b.dataset.c] || "#/"); } break;
+    case "upass": { const p = prompt(`${T.people.newPassword}: ${userName(id)}`); if (p) { await DB.setPassword(id, p); toast(T.common.saved); } break; }
+    case "logout": lsSet("lastUser", (DB.me() || {}).id || null); DB.logout(); render(); break;
+    case "pickuser": { const f = $("#lg"); f.n.value = b.dataset.n; for (const c of document.querySelectorAll("[data-a=pickuser]")) c.classList.toggle("on", c === b); f.p.focus(); break; }
+    case "syncnow": await DB.sync(); settingsView(); break;
+    case "joincopy": try { await navigator.clipboard.writeText(DB.joinLink()); toast(T.common.saved); } catch { prompt("", DB.joinLink()); } break;
+    case "export": { const u = URL.createObjectURL(await DB.exportAll()), x = document.createElement("a"); x.href = u; x.download = `birds-${J.str(day()).replace(/\//g, "-")}.json`; x.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); break; }
+    case "lhide": { const k = b.dataset.k, r = DB.get("lists", k) || { id: k, items: [] }, items = (r.items || []).filter(x => x.id !== id);
+      if ((LISTS[k] || []).some(x => x.id === id)) items.push({ id, n: nameIn(k, id), off: true });
+      DB.save("lists", { ...r, id: k, items }); listView(k); break; }
+  }
+});
+
+// ---------- routes ----------
+export function render() {
+  const h = location.hash || "#/";
+  if (h.startsWith("#join=")) { const k = decodeURIComponent(h.slice(6)); history.replaceState(null, "", location.pathname); main().innerHTML = `<div class="gate"><p class="note">${esc(T.settings.syncing)}…</p></div>`;
+    DB.connect(k).then(render, () => { toast(T.settings.syncError, 1); render(); }); return; }
+  if (!DB.me()) return gateView();
+  const [path, qs] = h.slice(1).split("?"), P = new URLSearchParams(qs || ""), seg = path.split("/").filter(Boolean);
+  switch (seg[0]) {
+    case undefined: return todayView();
+    case "birds": return birdsView();
+    case "bird": return seg[1] === "new" || seg[2] === "edit" ? birdForm(seg[1]) : birdView(seg[1]);
+    case "food": return foodView();
+    case "plan": return planForm(seg[1] || "new", P);
+    case "health": return seg[1] ? healthForm(seg[1], P) : healthView();
+    case "people": return peopleView();
+    case "settings": return settingsView();
+    case "list": return listView(seg[1]);
+    default: return todayView();
+  }
+}
+addEventListener("hashchange", () => { const h = location.hash; if (!/^#\/bird\/[^/]+\/edit|^#\/bird\/new/.test(h)) S.bfm = null; if (!/^#\/plan\//.test(h)) S.pt = null; if (!/^#\/health\/./.test(h)) S.hf = null; render(); scrollTo(0, 0); });
+let rt = 0;
+DB.subscribe(w => { if ($("form") && DB.me()) { if (w === "status") { const d = $(".sdot"); if (d) d.className = "sdot " + (SYNC[DB.info().status] || SYNC.local)[1]; } return; } clearTimeout(rt); rt = setTimeout(render, 120); });
+(async () => {
+  await DB.init(); render();
+  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+})();
+window.__birds = { DB, S, render }; // for the tests
