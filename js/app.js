@@ -40,7 +40,7 @@ const listOf = k => { const o = own(k), off = new Set(o.filter(x => x.off).map(x
 const nameIn = (k, id) => { if (!id) return ""; const x = [...(LISTS[k] || []), ...own(k)].find(x => x.id === id); return x ? x.n : String(id); };
 const opts = (L, cur, first) => (first ? `<option value="">${esc(first)}</option>` : "") + L.map(x => `<option value="${esc(x.id)}"${x.id === cur ? " selected" : ""}>${esc(x.n)}</option>`).join("");
 const SEX = Object.fromEntries(LISTS.sexes.map(x => [x.id, x.n])), STATUS = Object.fromEntries(LISTS.statuses.map(x => [x.id, x.n]));
-const KIND = id => id === "med" ? nameIn("healthTypes", "course") : nameIn("healthTypes", id);
+const KIND = id => nameIn("healthTypes", id);
 const range = h => h.end ? `${dstr(h.start)} تا ${dstr(h.end)}` : `از ${dstr(h.start)}، ادامه دارد`;
 const birdName = id => (DB.get("birds", id) || {}).name || "—";
 const userName = id => (DB.get("users", id) || {}).name || "";
@@ -178,7 +178,7 @@ function birdView(id) {
     <section class="card"><h2>${esc(T.bird.food)}</h2>${P.length ? P.map(planRow).join("") : `<p class="note">${esc(T.food.noPlans)}</p>`}
       <a class="btn sm ghost" href="#/plan/new?bird=${esc(id)}">${esc(T.food.addPlan)}</a></section>
     <section class="card"><h2>${esc(T.bird.health)}</h2>${H.length ? `<div class="timeline">${H.map(ev).join("")}</div>` : `<p class="note">${esc(T.health.noEvents)}</p>`}</section>`,
-    { back: 1, help: "bird", sub: esc([nameIn("species", b.species), b.ring && faD(b.ring)].filter(Boolean).join("، ")) });
+    { back: 1, help: "bird", sub: [nameIn("species", b.species) && esc(nameIn("species", b.species)), b.ring && `<bdi dir="ltr">${esc(faD(b.ring))}</bdi>`].filter(Boolean).join("، ") });
   $("#bpadd").onchange = async e => { const fl = e.target.files[0]; if (!fl) return; try { const pid = await DB.addPhoto(fl); const x = DB.get("birds", id); DB.save("birds", { ...x, photo: x.photo || pid, photos: [...(x.photos || []), pid] }); S.bph = pid; birdView(id); } catch { toast("—", 1); } };
   $("#wq").onsubmit = e => { e.preventDefault(); const w = num(e.target.w.value); if (!(w > 0)) return toast(T.common.required, 1); DB.save("health", { bird: id, kind: "weight", day: day(), weight: w }); toast(T.common.saved); birdView(id); };
 }
@@ -266,9 +266,9 @@ function healthView() {
 function healthForm(id, P) {
   const old = id === "new" ? null : DB.get("health", id); if (id !== "new" && !old) return go("#/health");
   const h = old || { bird: P.get("bird") || "", kind: P.get("kind") || "sick", day: day(), start: day(), perDay: 1 };
-  const kind = S.hf && S.hf.for === id ? S.hf.kind : h.kind === "med" ? "course" : h.kind; S.hf = { for: id, kind };
+  const kind = S.hf && S.hf.for === id ? S.hf.kind : h.kind; S.hf = { for: id, kind };
   const birds = DB.all("birds").sort((a, b) => String(a.name).localeCompare(String(b.name), "fa")).map(b => ({ id: b.id, n: b.name }));
-  const isC = kind === "course";
+  const isC = kind === "med";
   shell(old ? T.common.edit + "، " + T.health.title : T.health.add.replace("+ ", ""), `<form id="hf" class="card" novalidate>
       <div class="grid">${field(T.bird.pickBird, "bird", "", { sel: opts(birds, h.bird, "—"), wide: 1 })}
         ${field(T.health.type, "kind", "", { sel: opts(listOf("healthTypes"), kind), wide: 1 })}
