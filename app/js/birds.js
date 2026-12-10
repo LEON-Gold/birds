@@ -13,10 +13,11 @@
 // API (for the screens, tab ۰):
 //   dueToday(plans, health, feeds, doses, day, birds?) → [{ key, type: "food"|"med", ref (plan or health id), slot, of,
 //             bird, cage, label, amount, unit, done, by, at, tick (feed/dose id) }]  food first, then medicine; with birds
-//             given, plans and courses of birds that are not «alive» are left out
+//             given, plans and courses of birds that are deleted, missing or not «alive» are left out
 //   age(hatch, day) → null | { days, y, m, d }               calendar years/months/days since hatching
 //   course(h, day, doses?) → { days, day (1-based, 0 before start), left (days after today), active, ended, upcoming,
-//             doses: total doses of the course, given: ticks so far (when doses passed) }
+//             doses: total doses of the course, given: ticks so far (when doses passed), open }
+//             open (no end date): days/doses = so far, left = null, never ended, active from the start on
 //   family(birds, id) → { father, mother, children: [], siblings: [] }      (bird records or null)
 //   weights(health, bird) → [{ day, w, diff }] oldest first (diff = change since the previous weighing)
 //   lastWeight(health, bird) → { day, w } | null
@@ -33,15 +34,16 @@ const planOn = (p, d) => !p.off && (p.start || 0) <= d && (!p.end || d <= p.end)
 const medOn = (h, d) => h.kind === "med" && !!h.start && h.start <= d && (!h.end || d <= h.end);
 
 export function dueToday(plans, health, feeds, doses, day, birds) {
-  const B = birds ? new Map(birds.map(b => [b.id, b])) : null, alive = id => !B || !id || (B.get(id) || {}).status === undefined || (B.get(id) || {}).status === "alive";
+  // with birds given: a bird counts only when its record is there, not deleted, and «alive» (no status = alive)
+  const B = birds ? new Map(birds.map(b => [b.id, b])) : null, alive = id => { if (!B || !id) return true; const b = B.get(id); return !!b && !b.del && (b.status || "alive") === "alive"; };
   const tick = (L, f, ref, slot) => L.find(t => !t.del && t[f] === ref && t.day === day && (t.slot || 0) === slot);
   const out = [];
-  for (const p of plans) { if (p.del || !planOn(p, day) || (p.bird && (!alive(p.bird) || (B && !B.has(p.bird))))) continue;
+  for (const p of plans) { if (p.del || !planOn(p, day) || (p.bird && !alive(p.bird))) continue;
     const of = n1(p.times);
     for (let s = 0; s < of; s++) { const t = tick(feeds, "plan", p.id, s);
       out.push({ key: `f:${p.id}:${s}`, type: "food", ref: p.id, slot: s, of, bird: p.bird || "", cage: p.cage || "", label: p.food || "", amount: p.amount ?? "", unit: p.unit || "",
         done: !!t, by: t ? t.by || "" : "", at: t ? t.at || t.u || 0 : 0, tick: t ? t.id : "" }); } }
-  for (const h of health) { if (h.del || !medOn(h, day) || !alive(h.bird) || (B && h.bird && !B.has(h.bird))) continue;
+  for (const h of health) { if (h.del || !medOn(h, day) || !alive(h.bird)) continue;
     const of = n1(h.perDay);
     for (let s = 0; s < of; s++) { const t = tick(doses, "health", h.id, s);
       out.push({ key: `m:${h.id}:${s}`, type: "med", ref: h.id, slot: s, of, bird: h.bird || "", cage: "", label: h.med || "", amount: h.dose || "", unit: "",
@@ -59,9 +61,14 @@ export function age(hatch, day) {
 }
 
 export function course(h, day, doses) {
-  const s = h.start || 0, e = h.end || s, days = s ? e - s + 1 : 0, per = n1(h.perDay);
+  const s = h.start || 0, per = n1(h.perDay);
+  if (s && !h.end) { // no end date: runs until someone sets one; counted so far, nothing «left», never ended
+    const days = day >= s ? day - s + 1 : 0, o = { days, day: days, left: null, open: true, active: day >= s, ended: false, upcoming: day < s, doses: days * per };
+    if (doses) o.given = doses.filter(t => !t.del && t.health === h.id).length;
+    return o; }
+  const e = h.end || s, days = s ? e - s + 1 : 0;
   const o = { days, day: s && day >= s ? Math.min(day - s + 1, days) : 0, left: s ? Math.max(0, e - Math.max(day, s - 1)) : 0,
-    active: !!s && s <= day && day <= e, ended: !!s && day > e, upcoming: !!s && day < s, doses: days * per };
+    active: !!s && s <= day && day <= e, ended: !!s && day > e, upcoming: !!s && day < s, doses: days * per, open: false };
   if (doses) o.given = doses.filter(t => !t.del && t.health === h.id).length;
   return o;
 }
