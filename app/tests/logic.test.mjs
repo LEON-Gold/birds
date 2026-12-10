@@ -97,6 +97,54 @@ const doses = [{ id: "d1", health: "h1", day: D, slot: 2, at: 456, by: "u2" }, {
 check("healthOf: b1's events newest first, deleted left out", B.healthOf([...health, { id: "hz", bird: "b1", kind: "other", day: D + 9, del: true }], "b1").map(h => h.id).join() === "h3,h1,h2", B.healthOf(health, "b1").map(h => h.id).join());
 check("planFor: the bird's own and its cage's plans, not paused or deleted", B.planFor(plans, birds[0]).map(p => p.id).sort().join() === "p1,p2,p3,p4,p5", B.planFor(plans, birds[0]).map(p => p.id).sort().join());
 
+// ================= v2: medicines in the water, cage courses, illness, prescriptions (worked by hand) =================
+{ const bd = [{ id: "k1", name: "الف", cage: "C1" }, { id: "k2", name: "ب", cage: "C1", status: "alive" }, { id: "k3", name: "پ", cage: "C1", status: "sold" },
+    { id: "k4", name: "ت", cage: "C1", del: true }, { id: "k5", name: "ث", cage: "C2" }, { id: "k7", name: "ج", cage: "C4", status: "lost" }];
+  const meds = [{ id: "m1", n: "آنتی‌بیوتیک", form: "قطره" }, { id: "m2", n: "ویتامین", form: "پودر" }];
+  const H = [
+    { id: "c1", kind: "med", med: "m1", route: "water", target: "C1", amount: "۲ قطره در ۱ لیتر", times: 1, start: D - 3, end: D + 2, from: "v1", for: "s1" }, // on
+    { id: "c2", kind: "med", med: "m2", route: "water", target: "C1", amount: "نصف پیمانه", start: D - 10, end: D - 1 },               // ended yesterday
+    { id: "c3", kind: "med", med: "m2", route: "water", target: "k2", amount: "۱ پیمانه", start: D },                                 // bird in C1, open-ended
+    { id: "c4", kind: "med", med: "m1", route: "water", target: "k3", amount: "x", start: D - 1 },                                    // sold bird in C1
+    { id: "c5", kind: "med", med: "m1", route: "water", target: "C2", amount: "y", start: D + 1 },                                    // starts tomorrow
+    { id: "c8", kind: "med", med: "m2", route: "water", target: "C4", amount: "z", start: D - 1 },                                    // cage with no living bird
+    { id: "c6", kind: "med", med: "m2", route: "direct", target: "C1", amount: "۱ قطره", times: 2, start: D - 1, end: D + 1 },          // by hand, whole cage
+    { id: "c7", kind: "med", bird: "k5", med: "قطره چشم", dose: "۱ قطره", perDay: 3, start: D - 2, end: D + 4 },                       // v1: no route, name as text
+    { id: "cz", kind: "med", med: "m1", route: "water", target: "C1", amount: "del", start: D - 1, del: true },
+    { id: "s1", kind: "sick", cage: "C1", illness: "اسهال", start: D - 2 }, { id: "s2", kind: "sick", bird: "k1", illness: "سرماخوردگی", start: D - 20, end: D - 10 },
+    { id: "v1", kind: "vet", bird: "k1", day: D - 3, illness: "اسهال", photos: ["ph1", "ph2"] }, { id: "v2", kind: "vet", cage: "C1", day: D - 1, photos: ["ph3"] }];
+  const water = [{ id: "w1", cage: "C1", at: 1000, by: "u1", meds: [] }, { id: "w2", cage: "C1", at: 3000, by: "u2", meds: [{ med: "m1", amount: "۲ قطره در ۱ لیتر" }] },
+    { id: "w3", cage: "C1", at: 5000, by: "u1", del: true }, { id: "w4", cage: "C2", at: 9000, by: "u1" }];
+  const st = { birds: bd, health: H, meds, water, doses: [] };
+  const wt = B.waterTonight(st, "C1", D);
+  check("v2 targetOf: target C1 → the cage, target k2 → the bird, v1 bird field kept", JSON.stringify([B.targetOf(H[0], bd), B.targetOf(H[2], bd), B.targetOf(H[7], bd)]) === JSON.stringify([{ bird: "", cage: "C1" }, { bird: "k2", cage: "" }, { bird: "k5", cage: "" }]));
+  check("v2 waterTonight C1 today: the cage course (whole cage) + k2's course; the ended one, the sold bird's and the deleted one left out",
+    wt.map(w => `${w.course}|${w.name}|${w.amount}|${w.birds.join("+")}`).join(" ; ") === "c1|آنتی‌بیوتیک|۲ قطره در ۱ لیتر| ; c3|ویتامین|۱ پیمانه|k2", JSON.stringify(wt));
+  check("v2 waterTonight C1 yesterday: both cage courses (c2 ends that day), k2's not started yet", B.waterTonight(st, "C1", D - 1).map(w => w.course).join() === "c1,c2");
+  check("v2 waterTonight C1 in 3 days: c1 has ended (end D+2), only the open one is left", B.waterTonight(st, "C1", D + 3).map(w => w.course).join() === "c3");
+  check("v2 waterTonight: tomorrow's course not today; a cage with no living bird gets nothing", B.waterTonight(st, "C2", D).length === 0 && B.waterTonight(st, "C2", D + 1).map(w => w.course).join() === "c5" && B.waterTonight(st, "C4", D).length === 0);
+  const wr = B.waterRow(st, "C1", D);
+  check("v2 waterRow: a new water record for C1 pre-filled with tonight's medicines and amounts", JSON.stringify(wr) === JSON.stringify({ cage: "C1", meds: [{ med: "m1", amount: "۲ قطره در ۱ لیتر" }, { med: "m2", amount: "۱ پیمانه" }] }), JSON.stringify(wr));
+  const lw = B.lastWater(st, "C1");
+  check("v2 lastWater C1: the newest not-deleted change (w2, by u2, with m1); unknown cage → null", lw && lw.id === "w2" && lw.by === "u2" && lw.meds[0].med === "m1" && B.lastWater(st, "C9") === null, JSON.stringify(lw));
+  const due = B.dueToday([], H, [], [{ id: "t1", health: "c6", day: D, slot: 0, bird: "k1", by: "u1", at: 77 }, { id: "t2", health: "c6", day: D, slot: 1 }], D, bd, meds);
+  const m6 = due.filter(r => r.ref === "c6");
+  check("v2 dueToday: a cage course by hand gives one row per living bird (k1, k2) × 2 a day, keys m:c6:<slot>:<bird>; sold/deleted birds get none",
+    m6.map(r => r.key).sort().join() === "m:c6:0:k1,m:c6:0:k2,m:c6:1:k1,m:c6:1:k2" && m6.every(r => r.cage === "C1" && r.label === "ویتامین" && r.amount === "۱ قطره"), m6.map(r => r.key).join());
+  check("v2 dueToday: a tick counts only for the bird it carries (k1 slot 0 done; a tick with no bird marks nobody)",
+    m6.filter(r => r.done).map(r => r.key).join() === "m:c6:0:k1" && m6.find(r => r.done).by === "u1");
+  check("v2 dueToday: water courses never show as doses", !due.some(r => ["c1", "c2", "c3", "c4", "c5", "c8"].includes(r.ref)), due.map(r => r.ref).join());
+  const m7 = due.filter(r => r.ref === "c7"), k7 = B.course(H[7], D);
+  check("v2 old course (no route, name as text, dose, perDay): still 3 doses by hand for k5, label and amount as typed", m7.length === 3 && m7.every(r => r.bird === "k5" && r.label === "قطره چشم" && r.amount === "۱ قطره") && m7[0].key === "m:c7:0", JSON.stringify(m7[0]));
+  check("v2 old course: course() reads route direct, 3 a day, 7 days, day 3, 4 left", k7.route === "direct" && k7.times === 3 && k7.days === 7 && k7.day === 3 && k7.left === 4 && k7.bird === "k5", JSON.stringify(k7));
+  const ids = (b, d = D) => B.activeCourses(st, b, d).map(h => h.id).join();
+  check("v2 activeCourses: k1 = cage courses (c6, c1); k2 adds its own (c3, c6, c1); sold k3 only its own (c4), not the cage's", ids("k1") === "c6,c1" && ids("k2") === "c3,c6,c1" && ids("k3") === "c4", `${ids("k1")} | ${ids("k2")} | ${ids("k3")}`);
+  const ill = B.activeIllness(st, "k1", D);
+  check("v2 activeIllness k1: the cage's «اسهال» (with course c1); the cold that ended is left out", ill.map(h => h.id).join() === "s1" && ill[0].courses.map(c => c.id).join() === "c1", JSON.stringify(ill.map(h => h.id)));
+  const px = B.prescriptions(st, "k1");
+  check("v2 prescriptions k1: newest first (cage visit v2, then v1 with 2 photos and course c1); k2 sees only the cage's", px.map(h => h.id).join() === "v2,v1" && px[1].photos.length === 2 && px[1].courses.map(c => c.id).join() === "c1" && B.prescriptions(st, "k2").map(h => h.id).join() === "v2");
+  check("v2 medName: an id from the cabinet → its name; v1 text stays as typed", B.medName(meds, "m1") === "آنتی‌بیوتیک" && B.medName(meds, "قطره چشم") === "قطره چشم"); }
+
 // ================= sync: two phones against a stand-in for GitHub =================
 const root = path.dirname(path.dirname(import.meta.filename)); // app/
 const CHROME = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -184,6 +232,13 @@ try {
   await A(`S.remove('birds','${b4.id}');`); await sleep(50); await Bp(`S.save('birds',{...S.get('birds','${b4.id}'),notes:'بعد از حذف'});`);
   await A("await S.sync();"); await Bp("await S.sync();"); await A("await S.sync();");
   check("an edit made after the delete is newer and wins on both (same rule)", (await A(`return (S.get('birds','${b4.id}')||{}).notes`)) === "بعد از حذف" && (await Bp(`return (S.get('birds','${b4.id}')||{}).notes`)) === "بعد از حذف");
+  // v2: a medicine made on A and a water change on B (with that medicine) reach the other phone, with who and when
+  const md = await A("return S.save('meds',{n:'آنتی‌بیوتیک',form:'قطره'})"); for (let k = 0; k < 2; k++) { await A("await S.sync();"); await Bp("await S.sync();"); }
+  const wa = await Bp(`return S.save('water',{cage:'قفس B',at:Date.now(),meds:[{med:'${md.id}',amount:'۲ قطره در ۱ لیتر'}]})`);
+  for (let k = 0; k < 2; k++) { await Bp("await S.sync();"); await A("await S.sync();"); }
+  const wA = await A(`return [S.get('meds','${md.id}')?.n, S.get('water','${wa.id}')]`);
+  check("v2 sync: the medicine (from A) is on B and the water change (from B) is on A with its medicine, «by» سارا and the time",
+    (await Bp(`return S.get('meds','${md.id}')?.n`)) === "آنتی‌بیوتیک" && wA[1] && wA[1].by === sara && wA[1].meds[0].med === md.id && wA[1].at > 0, JSON.stringify(wA));
   // backup and restore on a third phone keeps everything, tombstones included
   const bk = await A("return await (await S.exportAll()).text()"), C3 = await phone();
   await C3(`await S.importAll(new File([${JSON.stringify(bk)}],'b.json'));`);
