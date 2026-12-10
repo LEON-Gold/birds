@@ -52,10 +52,18 @@ function doseMin(R, of, s) {
 const join = a => a.filter(Boolean).join("، ");
 const amountTxt = a => (a === "" || a == null ? "" : fa(a));
 
+/** everything that came due in (now - windowMin, now]; the window may cross Tehran midnight, so each day it touches is
+ *  checked on its own, with the window measured in that day's minutes (yesterday's 23:30 = 1410, today's 00:10 = 1450) */
 export function dueNow(doc, now = NOW, windowMin = WINDOW) {
   const st = Object.fromEntries(["birds", "health", "doses", "meds", "water"].map(c => [c, live(doc, c)]));
-  const R = getRec(doc, "settings", "remind") || {}, day = J.dayOf(now), mins = now.getHours() * 60 + now.getMinutes(), out = [];
-  const inWin = t => t != null && t <= mins && t > mins - windowMin;
+  const R = getRec(doc, "settings", "remind") || {}, today = J.dayOf(now), mins = now.getHours() * 60 + now.getMinutes(), out = [];
+  for (let day = J.dayOf(new Date(now.getTime() - windowMin * 60000)); day <= today; day++) {
+    const hi = mins + (today - day) * 1440, lo = hi - windowMin; // the window in minutes from the start of `day`
+    dueOn(st, R, day, t => t != null && t <= hi && t > lo, out);
+  }
+  return out;
+}
+function dueOn(st, R, day, inWin, out) {
   const birdName = id => (st.birds.find(b => b.id === id) || {}).name || "";
   // direct doses: one reminder per course and dose; a cage course names the birds still waiting
   const rows = B.dueToday([], st.health, [], st.doses, day, st.birds, st.meds).filter(r => r.type === "med");
@@ -75,7 +83,6 @@ export function dueNow(doc, now = NOW, windowMin = WINDOW) {
     if (st.water.some(w => w.cage === cage && J.dayOf(new Date(w.at || w.u || 0)) === day)) continue; // already changed today
     out.push({ key: `${day}:w:${cage}`, title: `آب قفس ${fa(cage)}: ${join(W.map(w => w.name || "دارو"))} بریزید`, body: join([...W.map(w => [w.name, amountTxt(w.amount)].filter(Boolean).join(" ")), `ساعت ${hm(tw)}`]) });
   }
-  return out;
 }
 
 // ---------- send ----------
