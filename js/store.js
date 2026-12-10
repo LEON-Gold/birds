@@ -1,35 +1,34 @@
-// «پرنده‌های من»: the data. Kept on each device (IndexedDB) so the app works offline, and shared between the family's
-// phones through one JSON file in a PRIVATE GitHub repo (CFG below; the repo is not made yet). Each device holds a GitHub
-// key of its own. Every record carries `u` (when it last changed, ms) and `by` (who changed it): when two phones change
-// things at the same time, the newer copy of each record wins. Deleting leaves a tombstone ({ del: true }). Photos are
-// separate files under photos/ in the same repo. Same pattern as Vellor's store.js.
+// «پرنده‌های من»: the data. Kept on each phone (IndexedDB) so the app works offline, and shared through the family's own
+// small server (server/index.mjs) on the same address as the app: people sign in with a name and a password, nothing
+// else. Every record carries `u` (when it last changed, ms) and `by` (who changed it). The server merges every phone's
+// changes: the newer copy of each record wins, deletes stay as tombstones ({ del: true }). Photos go up as files.
+// Changes made offline wait in a queue and go up at the next sync.
 //
 // API (for the screens, tab ۰):
-//   await init()                    open the device database, start syncing if a key is set
+//   await init()                    open the phone's database, ask the server who is signed in, start syncing
 //   COLS                            ["birds","plans","feeds","health","doses","users","settings","lists","meds","water"]
 //   all(col) → [rec]                live records (no tombstones)        get(col, id) → rec | null
 //   save(col, rec) → rec            new (no id) or changed record; sets id, u, by (the signed-in user)
 //   remove(col, id)                 tombstone
 //   subscribe(fn) → unsubscribe     fn("data") after any change (here or synced), fn("status") when sync status changes
-//   info() → { status: local|sync|ok|offline|error|auth, lastSync, waiting, connected }
-//   sync(), connect(key), disconnect(), joinLink()        GitHub sharing (joinLink: "#join=<key>" for a new phone)
+//   info() → { status: local|sync|ok|offline|error|auth, lastSync, waiting, connected (= signed in) }
+//   sync()                          send and fetch now (runs by itself every 15 s and when the app comes back)
 //   addPhoto(file) → photo id (shrunk JPEG)              photoUrl(id) → object URL ("" if not found)
 //   exportAll() → Blob (backup file)                     importAll(file)  merge a backup in (nothing is lost)
-//   users:  hasUsers(), addUser(name, pass) → user, login(name, pass) → user | null, logout(), me() → user | null,
-//           setPassword(id, pass), normName(name)
-//   Passwords are kept only as PBKDF2 hashes (salt per user); the signed-in user's id stays on this device only.
+//   users:  hasUsers() (does the server have anyone; known after init), addUser(name, pass) → user (the very first one
+//           signs up and is signed in), login(name, pass) → user | null (throws { status: 429, until } when the name is
+//           locked after 10 wrong passwords), logout(), me() → user | null, setPassword(id, pass), normName(name)
+//   Passwords never stay on the phone; the server keeps scrypt hashes and gives the phone a one-year session.
 
-const CFG = { owner: "LEON-Gold", repo: "birds-data", branch: "main", file: "db.json" }; // placeholder: no repo yet
 export const COLS = ["birds", "plans", "feeds", "health", "doses", "users", "settings", "lists", "meds", "water"];
 const P = "birds."; // localStorage prefix
 const lsGet = k => { try { return localStorage.getItem(P + k); } catch { return null; } };
 const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(P + k) : localStorage.setItem(P + k, v); } catch {} };
-// tests point this at a stand-in for GitHub
-const API = lsGet("testApi") || `https://api.github.com/repos/${CFG.owner}/${CFG.repo}`;
+const API = lsGet("api") || "api"; // the server on the same address (tests may point elsewhere)
 
 const empty = () => Object.fromEntries(COLS.map(c => [c, {}]));
 let data = empty(), pending = new Set(), pendingPhotos = new Set(), idb = null;
-let remote = { sha: null, etag: null };
+let rev = 0, serverHasUsers = null;
 let status = "local", lastSync = "", busy = null, again = false;
 const subs = new Set(), photoUrls = new Map();
 
@@ -52,11 +51,22 @@ export async function init() {
   idb = await openDb();
   const d = await kvGet("data"); if (d) { data = empty(); for (const c of COLS) data[c] = d[c] || {}; }
   pending = new Set((await kvGet("pending")) || []); pendingPhotos = new Set((await kvGet("pendingPhotos")) || []);
-  lastSync = lsGet("lastSync") || "";
-  if (key()) { status = "sync"; sync(); }
-  setInterval(() => { if (key() && document.visibilityState === "visible") sync(); }, 15000);
-  document.addEventListener("visibilitychange", () => { if (key() && document.visibilityState === "visible") sync(); });
-  addEventListener("online", () => { if (key()) sync(); });
+  rev = (await kvGet("rev")) || 0; lastSync = lsGet("lastSync") || "";
+  await askServer();
+  if (token()) { status = "sync"; sync(); }
+  const tick = () => { if (document.visibilityState !== "visible") return; if (token()) sync(); else askServer(); }; // signed out: keep «does anyone exist» fresh
+  setInterval(tick, 15000);
+  document.addEventListener("visibilitychange", tick);
+  addEventListener("online", () => { if (token()) sync(); });
+}
+
+/** asks the server whether anyone exists and whether this phone's session is still good */
+async function askServer() {
+  try { const r = await call("GET", "state"), had = serverHasUsers; serverHasUsers = !!r.users;
+    if (token() && !r.me) { lsSet("token", null); lsSet("user", null); emit("data"); } // the session ended on the server
+    else if (r.me) lsSet("user", r.me.id);
+    if (had !== null && had !== serverHasUsers) emit("data");
+  } catch {}
 }
 
 // ---------- records ----------
@@ -72,32 +82,28 @@ export function save(col, rec) {
 }
 export function remove(col, id) { const r = data[col][id]; if (!r || r.del) return; save(col, { id, del: true }); }
 
-// ---------- users: name + password (hashed), everyone sees and edits everything ----------
+// ---------- users: name + password, checked by the server; everyone sees and edits everything ----------
 export const normName = n => String(n || "").trim().replace(/\s+/g, " ").replace(/ي/g, "ی").replace(/ك/g, "ک");
-const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
-async function hashPass(pass, salt) {
-  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(String(pass)), "PBKDF2", false, ["deriveBits"]);
-  return hex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: new TextEncoder().encode(salt), iterations: 120000 }, k, 256));
-}
+const token = () => lsGet("token") || "";
 const meId = () => lsGet("user") || "";
-export const me = () => { const u = get("users", meId()); return u && !u.off ? u : null; };
-export const hasUsers = () => all("users").length > 0;
-const byName = n => all("users").find(u => normName(u.name) === normName(n));
+export const me = () => { const id = meId(); if (!id || !token()) return null; const u = get("users", id) || (lsGet("userName") ? { id, name: lsGet("userName") } : null); return u && !u.off ? u : null; };
+export const hasUsers = () => serverHasUsers ?? all("users").length > 0;
+function signedIn(r) { lsSet("token", r.token); lsSet("user", r.user.id); lsSet("userName", r.user.name); serverHasUsers = true;
+  if (!data.users[r.user.id]) data.users[r.user.id] = { ...r.user, u: 0 }; // until the first sync brings the record
+  emit("data"); sync(); return get("users", r.user.id) || r.user; }
 export async function addUser(name, pass) {
   name = normName(name); if (!name || !String(pass || "")) throw new Error("name and password needed");
-  if (byName(name)) throw new Error("name taken");
-  const salt = newId() + newId(), first = !hasUsers();
-  const u = save("users", { name, salt, hash: await hashPass(pass, salt) });
-  if (first) { lsSet("user", u.id); data.users[u.id].by = u.id; } // the first user is signed in at once
-  return u;
+  if (!token()) { if (serverHasUsers) throw new Error("sign in first");
+    try { return signedIn(await call("POST", "signup", { name, pass })); }
+    catch (e) { if (e.status === 403) { serverHasUsers = true; emit("data"); throw new Error("sign in first"); } throw e; } }
+  const r = await call("POST", "users", { name, pass }); data.users[r.user.id] ||= { ...r.user, u: 0 }; emit("data"); sync(); return r.user;
 }
 export async function login(name, pass) {
-  const u = byName(name); if (!u || u.off) return null;
-  if ((await hashPass(pass, u.salt)) !== u.hash) return null;
-  lsSet("user", u.id); emit("data"); return u;
+  try { return signedIn(await call("POST", "login", { name: normName(name), pass })); }
+  catch (e) { if (e.status === 401) return null; throw e; }
 }
-export function logout() { lsSet("user", null); emit("data"); }
-export async function setPassword(id, pass) { const u = get("users", id); if (!u) return null; const salt = newId() + newId(); return save("users", { ...u, salt, hash: await hashPass(pass, salt) }); }
+export function logout() { const t = token(); if (t) call("POST", "logout").catch(() => {}); lsSet("token", null); lsSet("user", null); lsSet("userName", null); setStatus("local"); emit("data"); }
+export async function setPassword(id, pass) { await call("POST", "password", { id, pass }); return get("users", id); }
 
 // ---------- photos ----------
 export async function shrink(file, max = 1600) {
@@ -114,53 +120,39 @@ export async function photoUrl(id) {
   if (!id) return "";
   if (photoUrls.has(id)) return photoUrls.get(id);
   let b = await tx("photos", "readonly", s => s.get(id));
-  if (!b && key()) {
-    try { const r = await fetch(`${API}/contents/photos/${id}.jpg?ref=${CFG.branch}`, { headers: headers({ Accept: "application/vnd.github.raw" }) });
+  if (!b && token()) {
+    try { const r = await fetch(`${API}/photos/${encodeURIComponent(id)}`, { headers: headers() });
       if (r.ok) { b = new Blob([await r.blob()], { type: "image/jpeg" }); await tx("photos", "readwrite", s => s.put(b, id)); } } catch {}
   }
   if (!b) return "";
   const u = URL.createObjectURL(b); photoUrls.set(id, u); return u;
 }
 
-// ---------- GitHub ----------
-export const key = () => lsGet("key") || "";
-function headers(extra = {}) { return { Accept: "application/vnd.github+json", Authorization: "Bearer " + key(), ...extra }; }
-const err = (st, msg) => Object.assign(new Error(msg || "github " + st), { status: st });
-const toB64 = str => { const u = new TextEncoder().encode(str); let o = ""; for (let i = 0; i < u.length; i += 0x8000) o += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(o); };
-const fromB64 = b => { const s = atob(b.replace(/\s/g, "")), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new TextDecoder().decode(u); };
-const blobB64 = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(String(f.result).split(",")[1] || ""); f.readAsDataURL(b); });
-
-async function fetchRemote(force) {
-  const r = await fetch(`${API}/contents/${CFG.file}?ref=${CFG.branch}`, { headers: headers(remote.etag && !force ? { "If-None-Match": remote.etag } : {}), cache: "no-store" });
-  if (r.status === 304) return null;
-  if (r.status === 404) { remote = { sha: null, etag: null }; return empty(); }
-  if (!r.ok) throw err(r.status);
-  const j = await r.json(); let c = j.content;
-  if (!c || j.encoding === "none") { const b = await fetch(`${API}/git/blobs/${j.sha}`, { headers: headers(), cache: "no-store" }); if (!b.ok) throw err(b.status); c = (await b.json()).content; }
-  remote = { sha: j.sha, etag: r.headers.get("ETag") };
-  return JSON.parse(fromB64(c));
+// ---------- the server ----------
+function headers(extra = {}) { return { Authorization: "Bearer " + token(), ...extra }; }
+const err = (st, msg, x) => Object.assign(new Error(msg || "server " + st), { status: st }, x || {});
+async function call(method, p, body) {
+  let r; try { r = await fetch(`${API}/${p}`, { method, cache: "no-store", headers: headers(body ? { "Content-Type": "application/json" } : {}), body: body ? JSON.stringify(body) : undefined }); }
+  catch { throw err(0, "offline"); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw err(r.status, j.error, j.until ? { until: j.until } : null);
+  return j;
 }
 // the newer copy of each record wins; a record changed here and not yet sent stays unless the other copy is newer still
-function merge(doc) {
+function merge(doc, kept) {
   let changed = false;
   for (const c of COLS) for (const [id, rr] of Object.entries(doc[c] || {})) {
-    const l = data[c][id];
-    if (!l || (rr.u || 0) > (l.u || 0)) { data[c][id] = rr; pending.delete(c + "/" + id); changed = true; }
+    const l = data[c][id], k = c + "/" + id;
+    if (!l || (rr.u || 0) > (l.u || 0) || (kept && kept.has(k))) { data[c][id] = rr; pending.delete(k); changed = true; }
   }
   if (changed) { persist(); emit("data"); }
 }
-async function putFile(path, b64, message, sha) {
-  const r = await fetch(`${API}/contents/${path}`, { method: "PUT", headers: headers({ "Content-Type": "application/json" }), body: JSON.stringify({ message, content: b64, branch: CFG.branch, ...(sha ? { sha } : {}) }) });
-  if (r.status === 409 || r.status === 422) return null;
-  if (!r.ok) throw err(r.status);
-  return r.json();
-}
 let pushTimer = 0;
-function soonPush() { if (!key()) return; clearTimeout(pushTimer); pushTimer = setTimeout(sync, 600); }
+function soonPush() { if (!token()) return; clearTimeout(pushTimer); pushTimer = setTimeout(sync, 600); }
 function setStatus(s) { status = s; emit("status"); }
 
 export function sync() {
-  if (!key()) return Promise.resolve();
+  if (!token()) return Promise.resolve();
   if (busy) { again = true; return busy; }
   busy = (async () => {
     setStatus("sync");
@@ -168,43 +160,32 @@ export function sync() {
       // photos first, so a record never points at a photo the others can't fetch
       for (const id of [...pendingPhotos]) {
         const b = await tx("photos", "readonly", s => s.get(id));
-        if (b) await putFile(`photos/${id}.jpg`, await blobB64(b), "photo", null); // 422 = already there
+        if (b) { const r = await fetch(`${API}/photos/${encodeURIComponent(id)}`, { method: "PUT", headers: headers({ "Content-Type": "image/jpeg" }), body: b }).catch(() => { throw err(0, "offline"); });
+          if (!r.ok) throw err(r.status); }
         pendingPhotos.delete(id);
       }
-      const doc = await fetchRemote(false); if (doc) merge(doc);
-      for (let i = 0; pending.size && i < 6; i++) {
-        if (i) { const d2 = await fetchRemote(true); if (d2) merge(d2); }
-        const sent = new Map([...pending].map(k => { const [c, id] = k.split("/"); return [k, data[c][id] && data[c][id].u]; }));
-        const r = await putFile(CFG.file, toB64(JSON.stringify({ v: 1, at: new Date().toISOString(), ...data })), `${sent.size} change(s)`, remote.sha);
-        if (r) { remote = { sha: r.content.sha, etag: null }; for (const [k, u] of sent) { const [c, id] = k.split("/"); if (data[c][id] && data[c][id].u === u) pending.delete(k); } }
-      }
+      const sent = new Map([...pending].map(k => { const [c, id] = k.split("/"); return [k, data[c][id]]; }).filter(([, r]) => r));
+      const changes = {}; for (const [k, r] of sent) { const [c, id] = k.split("/"); (changes[c] ||= {})[id] = r; }
+      const r = await call("POST", "sync", { since: rev, changes });
+      for (const [k, rec] of sent) { const [c, id] = k.split("/"); if (data[c][id] && data[c][id].u === rec.u) pending.delete(k); } // taken, or lost to a newer copy (merged below)
+      merge(r.changes || {}, new Set(r.kept || []));
+      rev = r.rev || 0; await kvPut("rev", rev);
       await persistNow();
       lastSync = new Date().toISOString(); lsSet("lastSync", lastSync);
-      setStatus(pending.size ? "error" : "ok");
+      setStatus(pending.size || pendingPhotos.size ? "error" : "ok");
     } catch (e) {
-      setStatus(e.status === 401 || e.status === 403 ? "auth" : navigator.onLine === false || !e.status ? "offline" : "error");
+      if (e.status === 401) { lsSet("token", null); lsSet("user", null); emit("data"); }
+      setStatus(e.status === 401 || e.status === 403 ? "auth" : !e.status ? "offline" : "error");
     }
     busy = null;
     if (again) { again = false; return sync(); }
   })();
   return busy;
 }
-/** checks the key can read and write the data repo, keeps it, and merges this phone's data with the shared copy */
-export async function connect(k) {
-  k = String(k || "").trim(); if (!k) throw err(0, "empty");
-  const r = await fetch(API, { headers: { Accept: "application/vnd.github+json", Authorization: "Bearer " + k }, cache: "no-store" });
-  if (!r.ok) throw err(r.status === 404 ? 403 : r.status);
-  const j = await r.json(); if (!j.permissions || !j.permissions.push) throw err(403);
-  lsSet("key", k); remote = { sha: null, etag: null };
-  for (const c of COLS) for (const id of Object.keys(data[c])) pending.add(c + "/" + id);
-  for (const id of await tx("photos", "readonly", s => s.getAllKeys())) pendingPhotos.add(id);
-  await sync(); return true;
-}
-export function disconnect() { lsSet("key", null); setStatus("local"); }
-export const joinLink = () => location.origin + location.pathname + "#join=" + encodeURIComponent(key());
-export const info = () => ({ status, lastSync, waiting: pending.size + pendingPhotos.size, connected: !!key() });
+export const info = () => ({ status, lastSync, waiting: pending.size + pendingPhotos.size, connected: !!token() });
 
 // ---------- backup ----------
+const blobB64 = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(String(f.result).split(",")[1] || ""); f.readAsDataURL(b); });
 export async function exportAll() {
   const photos = {}; for (const id of await tx("photos", "readonly", s => s.getAllKeys())) photos[id] = await blobB64(await tx("photos", "readonly", s => s.get(id)));
   return new Blob([JSON.stringify({ app: "birds", v: 1, at: new Date().toISOString(), data, photos })], { type: "application/json" });
