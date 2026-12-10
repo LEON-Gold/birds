@@ -2,7 +2,7 @@
 // weights) from birds.js, every Persian word that is not tied to one screen from text.js. This file only draws pages and
 // turns taps into store.save / store.remove. Routes:
 //   #/ today، #/birds، #/bird/new، #/bird/:id، #/bird/:id/edit، #/food، #/plan/new، #/plan/:id، #/health
-//   #/health/new، #/health/:id، #/people، #/settings، #/list/:k، #join=<key> (a new phone joins)
+//   #/health/new، #/health/:id، #/people، #/settings، #/list/:k
 // Lists (species, foods, units, cages, medicines, health types) are text.js's defaults plus what the family adds, kept in
 // the `lists` collection as { id: <list>, items: [{ id, n, off? }] }.
 import * as DB from "./store.js";
@@ -452,7 +452,7 @@ function gateView() {
     try { const u = first ? await DB.addUser(f.n.value, f.p.value) : await DB.login(f.n.value, f.p.value);
       if (!u) { b.disabled = false; return err.textContent = T.people.wrong; }
       if (first && !DB.me()) await DB.login(f.n.value, f.p.value);
-      lsSet("lastUser", u.id); go("#/"); render(); } catch (x) { b.disabled = false; err.textContent = x.message; } };
+      lsSet("lastUser", u.id); go("#/"); render(); } catch (x) { b.disabled = false; err.textContent = x.status === 429 ? "رمز چند بار اشتباه زده شد؛ کمی بعد دوباره امتحان کنید." : x.status === 0 || /offline/.test(x.message) ? "به سرور وصل نشد؛ اینترنت را ببینید." : x.message; } };
 }
 
 // ---------- settings ----------
@@ -460,15 +460,13 @@ function settingsView() {
   const i = DB.info(), st = SYNC[i.status] || SYNC.local, th = document.documentElement.dataset.theme || "dark";
   shell(T.settings.title, `<section class="card"><h2>${esc(T.settings.theme)}</h2><div class="seg" role="group">${[["dark", "تیره"], ["light", "روشن"]].map(([k, t]) => `<button data-a="theme" data-k="${k}" class="${th === k ? "on" : ""}" aria-pressed="${th === k}">${t}</button>`).join("")}</div></section>
     <section class="card"><h2>${esc(T.settings.sync)}</h2><div class="kv"><span>${esc(T.common.at)}</span><b><i class="sdot ${st[1]}"></i> ${esc(st[0])}</b></div>
-      ${i.lastSync ? `<div class="kv"><span>${esc(T.settings.synced)}</span><b>${dstr(J.dayOf(new Date(i.lastSync)))}، ${hm(Date.parse(i.lastSync))}</b></div>` : ""}
+      ${i.lastSync ? `<div class="kv"><span>${esc(T.settings.synced)}</span><b>${dstr(J.dayOf(new Date(i.lastSync)))}، ${hm(+new Date(i.lastSync))}</b></div>` : ""}
       ${i.waiting ? `<div class="kv"><span>${esc(T.today.pending)}</span><b>${faD(i.waiting)}</b></div>` : ""}
-      ${i.connected ? `<div class="actions"><button class="btn sm" data-a="syncnow">${esc(T.settings.syncNow)}</button><button class="btn sm ghost" data-a="joincopy">لینک گوشی تازه</button></div>
-        <p class="note">لینک گوشی تازه کلید دسترسی به اطلاعات است؛ فقط به گوشی‌های خانواده بدهید.</p>`
-      : `<form id="kf" class="grid" style="grid-template-columns:1fr auto;align-items:end" novalidate>${field("کلید گیت‌هاب", "k", "", { type: "password", auto: "off" })}<button class="btn">${esc(T.common.save)}</button></form><p class="err" id="kerr"></p>`}</section>
+      ${i.connected ? `<div class="actions"><button class="btn sm" data-a="syncnow">${esc(T.settings.syncNow)}</button></div>
+        <p class="note">گوشی تازه: همین نشانی را باز کنید و با نام و رمز خودتان وارد شوید.</p>` : ""}</section>
     <section class="card"><h2>${esc(T.settings.lists)}</h2>${Object.keys(LK).map(k => `<a class="row" href="#/list/${k}"><div class="m"><span class="t">${esc(LNAME[k])}</span><span class="s">${faD(listOf(k).length)}</span></div></a>`).join("")}</section>
     <section class="card"><h2>${esc(T.settings.backup)}</h2><div class="actions"><button class="btn sm" data-a="export">${esc(T.settings.exportFile)}</button><label class="btn sm ghost">${esc(T.settings.importFile)}<input type="file" accept="application/json,.json" id="imp" hidden></label></div></section>`,
     { help: "settings", back: 1 });
-  const kf = $("#kf"); if (kf) kf.onsubmit = async e => { e.preventDefault(); try { await DB.connect(kf.k.value); toast(T.common.saved); settingsView(); } catch { $("#kerr").textContent = T.settings.syncError; } };
   $("#imp").onchange = async e => { const fl = e.target.files[0]; if (!fl) return; try { await DB.importAll(fl); toast(T.common.saved); } catch { toast(T.settings.syncError, 1); } settingsView(); };
 }
 function listView(k) {
@@ -508,7 +506,6 @@ document.addEventListener("click", async e => {
     case "logout": lsSet("lastUser", (DB.me() || {}).id || null); DB.logout(); render(); break;
     case "pickuser": { const f = $("#lg"); f.n.value = b.dataset.n; for (const c of document.querySelectorAll("[data-a=pickuser]")) c.classList.toggle("on", c === b); f.p.focus(); break; }
     case "syncnow": await DB.sync(); settingsView(); break;
-    case "joincopy": try { await navigator.clipboard.writeText(DB.joinLink()); toast(T.common.saved); } catch { prompt("", DB.joinLink()); } break;
     case "export": { const u = URL.createObjectURL(await DB.exportAll()), x = document.createElement("a"); x.href = u; x.download = `birds-${J.str(day()).replace(/\//g, "-")}.json`; x.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); break; }
     case "lhide": { const k = b.dataset.k, r = DB.get("lists", k) || { id: k, items: [] }, items = (r.items || []).filter(x => x.id !== id);
       if ((LISTS[k] || []).some(x => x.id === id)) items.push({ id, n: nameIn(k, id), off: true });
@@ -519,8 +516,6 @@ document.addEventListener("click", async e => {
 // ---------- routes ----------
 export function render() {
   const h = location.hash || "#/";
-  if (h.startsWith("#join=")) { const k = decodeURIComponent(h.slice(6)); history.replaceState(null, "", location.pathname); main().innerHTML = `<div class="gate"><p class="note">${esc(T.settings.syncing)}…</p></div>`;
-    DB.connect(k).then(render, () => { toast(T.settings.syncError, 1); render(); }); return; }
   if (!DB.me()) return gateView();
   const [path, qs] = h.slice(1).split("?"), P = new URLSearchParams(qs || ""), seg = path.split("/").filter(Boolean);
   switch (seg[0]) {
