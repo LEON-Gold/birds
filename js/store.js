@@ -18,7 +18,7 @@
 //
 // API (for the screens, tab ۰):
 //   await init()                    open the phone's database, start syncing if signed in, read keys.json in the back
-//   COLS                            ["birds","plans","feeds","health","doses","users","settings","lists","meds","water"]
+//   COLS                            ["birds","plans","feeds","health","doses","users","settings","lists","meds","water","subs"]
 //   all(col) → [rec]                live records (no tombstones)        get(col, id) → rec | null
 //   save(col, rec) → rec            new (no id) or changed record; sets id, u, by (the signed-in user)
 //   remove(col, id)                 tombstone
@@ -39,14 +39,25 @@
 //                                           on a new phone; a phone already signed in keeps working until the
 //                                           GitHub key is replaced with setup(newKey))
 //          logout() (forgets the key on this phone), me() → user | null, normName(name), passOk(pass) → bool
+//   reminders (web push; sent by data-actions/notify.mjs in birds-data every 15 min; iPhone: only from the home-screen app):
+//          reminders() → { supported, homeScreen, permission: "default"|"granted"|"denied", on (this phone gets them),
+//                          person (this person hasn't turned them off) }
+//          await setReminders(true|false)   on: asks permission (call it straight from the tap), subscribes this phone,
+//                                           saves it in `subs` { id, user, endpoint, keys, ua, at } and
+//                                           settings "remind:<user>" { on: true }; off: unsubscribes this phone, removes
+//                                           its `subs` record, settings "remind:<user>" { on: false } (all their phones)
+//          remindTimes() → { doses: { 1: ["08:00"], 2: ["08:00","20:00"], … }, water: "20:00" }  (defaults filled in)
+//          saveRemindTimes({ doses, water })   family-wide: dose times by «times a day», tonight's water time ("HH:MM")
+//          logout() also takes this phone's subscription away.
 //   Errors are Error objects with .code and a Persian .message:
 //     setup (nobody yet: use setup) · weak (password rule) · taken (name exists) · exists (already set up) · signin (needs a signed-in phone)
+//     denied (notifications blocked) · nopush (this browser can't; on iPhone add to home screen first) ·
 //     data (key can't read/write birds-data) · keys (key can't write keys.json in LEON-Gold/birds) · offline
 
 const CFG = { owner: "LEON-Gold", repo: "birds-data", branch: "main", file: "db.json" };
 const KEYS = { owner: "LEON-Gold", repo: "birds", branch: "pages", file: "keys.json" };
 const ROUNDS = 250000;
-export const COLS = ["birds", "plans", "feeds", "health", "doses", "users", "settings", "lists", "meds", "water"];
+export const COLS = ["birds", "plans", "feeds", "health", "doses", "users", "settings", "lists", "meds", "water", "subs"];
 const P = "birds."; // localStorage prefix (nothing secret is kept there)
 const lsGet = k => { try { return localStorage.getItem(P + k); } catch { return null; } };
 const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(P + k) : localStorage.setItem(P + k, v); } catch {} };
@@ -90,6 +101,7 @@ export async function init() {
   const first = readKeys(false).then(k => { keysDoc = k; emit("data"); }, () => {});
   if (!tok) await Promise.race([first, new Promise(r => setTimeout(r, 4000))]); // a new phone: know «set up or sign in» before the first screen
   const tick = () => { if (document.visibilityState !== "visible") return; if (tok) sync(); else readKeys(false).then(k => { const was = keysCount(); keysDoc = k; if (keysCount() !== was) emit("data"); }, () => {}); };
+  if (tok) checkSub();
   setInterval(() => { if (tok && document.visibilityState === "visible") sync(); }, 15000);
   document.addEventListener("visibilitychange", tick);
   addEventListener("online", () => { if (tok) sync(); });
@@ -167,7 +179,7 @@ export const me = () => { const u = meId() && get("users", meId()); return u && 
 export const needsSetup = () => keysDoc ? keysCount() === 0 : all("users").length === 0;
 export const hasUsers = () => !needsSetup();
 export const names = () => Object.values((keysDoc || {}).users || {}).map(b => b.name).sort((a, b) => a.localeCompare(b, "fa"));
-const MSG = { name: "نام را بنویسید", setup: "اول راه‌اندازی را انجام دهید", weak: "رمز دست‌کم ۸ نویسه، هم حرف و هم عدد", taken: "این نام هست", exists: "راه‌اندازی قبلاً انجام شده؛ وارد شوید",
+const MSG = { denied: "اعلان‌ها برای این برنامه بسته است؛ از تنظیمات گوشی باز کنید", nopush: "این مرورگر اعلان ندارد؛ در آیفون اول «افزودن به صفحهٔ اصلی» و از همان‌جا باز کنید", name: "نام را بنویسید", setup: "اول راه‌اندازی را انجام دهید", weak: "رمز دست‌کم ۸ نویسه، هم حرف و هم عدد", taken: "این نام هست", exists: "راه‌اندازی قبلاً انجام شده؛ وارد شوید",
   signin: "اول وارد شوید", data: "این کلید به birds-data دسترسی خواندن و نوشتن ندارد", keys: "این کلید به LEON-Gold/birds دسترسی نوشتن ندارد", offline: "به اینترنت وصل نشد" };
 const fail = (code, st) => Object.assign(new Error(MSG[code] || code), { code, status: st ?? 0 });
 const nameTaken = (doc, name, but) => Object.values(doc.users || {}).some(b => b.uid !== but && normName(b.name) === normName(name)) || all("users").some(u => u.id !== but && !u.off && normName(u.name) === normName(name));
@@ -230,7 +242,53 @@ export async function removeUser(id) {
   await writeKeys(doc => { if (!doc.users[id]) return null; const users = { ...doc.users }; delete users[id]; return { ...doc, users }; }, "remove " + id);
   const u = get("users", id); if (u) save("users", { ...u, off: true });
 }
-export async function logout() { tok = ""; fam = null; lsSet("user", null); await kvDel("tok"); await kvDel("fam"); setStatus("local"); emit("data"); }
+export async function logout() {
+  if (tok) { await dropSub().catch(() => {}); await Promise.race([sync(), new Promise(r => setTimeout(r, 5000))]); } // the removal goes up before the key is forgotten
+  tok = ""; fam = null; lsSet("user", null); await kvDel("tok"); await kvDel("fam"); setStatus("local"); emit("data"); }
+
+// ---------- reminders (web push) ----------
+export const VAPID_PUBLIC = "BMVdKAbvubegqYt8yLT22Q45RtdiKslmE9sbpqAQAlLEvPKGGGNSHHAFcMagENtq5Q8CH_qSwrHg1WTn5oSvTvk"; // private half: Actions secret in birds-data
+const REMIND = { doses: { 1: ["08:00"], 2: ["08:00", "20:00"], 3: ["08:00", "14:00", "20:00"], 4: ["08:00", "12:00", "16:00", "20:00"] }, water: "20:00" }; // = notify.mjs
+const canPush = () => typeof navigator !== "undefined" && "serviceWorker" in navigator && typeof PushManager !== "undefined" && typeof Notification !== "undefined";
+const homeScreen = () => !!(navigator.standalone || (typeof matchMedia !== "undefined" && matchMedia("(display-mode: standalone)").matches));
+const subId = async endpoint => "s" + hex(await crypto.subtle.digest("SHA-256", enc.encode(endpoint))).slice(0, 16);
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
+const pushReg = () => Promise.race([navigator.serviceWorker.ready, new Promise((_, bad) => setTimeout(() => bad(fail("nopush")), 8000))]);
+export function reminders() {
+  const id = lsGet("pushSub"), s = id && get("subs", id), p = get("settings", "remind:" + meId());
+  return { supported: canPush(), homeScreen: homeScreen(), permission: canPush() ? Notification.permission : "denied",
+    on: !!(s && s.user === meId() && canPush() && Notification.permission === "granted" && (!p || p.on !== false)), person: !p || p.on !== false };
+}
+export async function setReminders(on) {
+  if (!tok) throw fail("signin");
+  if (!on) { await dropSub(); save("settings", { ...(get("settings", "remind:" + meId()) || {}), id: "remind:" + meId(), on: false }); return reminders(); }
+  if (!canPush()) throw fail("nopush");
+  const perm = Notification.permission === "granted" ? "granted" : await Notification.requestPermission(); // first, while the tap still counts (iPhone)
+  if (perm !== "granted") throw fail("denied");
+  const reg = await pushReg();
+  const ps = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: unb64(VAPID_PUBLIC.replace(/-/g, "+").replace(/_/g, "/")) });
+  await keepSub(ps);
+  save("settings", { ...(get("settings", "remind:" + meId()) || {}), id: "remind:" + meId(), on: true }); return reminders();
+}
+async function keepSub(ps) {
+  const j = ps.toJSON(), id = await subId(j.endpoint), old = lsGet("pushSub");
+  if (old && old !== id && get("subs", old)) remove("subs", old);
+  const cur = get("subs", id);
+  if (!cur || cur.user !== meId() || cur.keys?.p256dh !== j.keys.p256dh) save("subs", { id, user: meId(), endpoint: j.endpoint, keys: { p256dh: j.keys.p256dh, auth: j.keys.auth }, ua: navigator.userAgent.slice(0, 160), at: Date.now() });
+  lsSet("pushSub", id);
+}
+async function dropSub() {
+  const id = lsGet("pushSub"); lsSet("pushSub", null); if (id) remove("subs", id);
+  if (canPush()) { const reg = await pushReg().catch(() => null), ps = reg && await reg.pushManager.getSubscription(); if (ps) await ps.unsubscribe().catch(() => {}); }
+}
+/** the browser may renew a subscription by itself: keep `subs` in step (and drop ours if permission was taken back) */
+async function checkSub() {
+  if (!lsGet("pushSub") || !canPush()) return;
+  try { const reg = await pushReg(), ps = await reg.pushManager.getSubscription();
+    if (!ps || Notification.permission !== "granted") { remove("subs", lsGet("pushSub")); lsSet("pushSub", null); } else await keepSub(ps); } catch {}
+}
+export function remindTimes() { const r = get("settings", "remind") || {}; return { doses: { ...REMIND.doses, ...(r.doses || {}) }, water: r.water || REMIND.water }; }
+export function saveRemindTimes({ doses, water } = {}) { const r = get("settings", "remind") || { id: "remind" }; return save("settings", { ...r, id: "remind", ...(doses ? { doses } : {}), ...(water ? { water } : {}) }); }
 
 // ---------- photos ----------
 export async function shrink(file, max = 1600) {
