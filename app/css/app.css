@@ -197,3 +197,4 @@ dialog.pv img { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
 .pvbar { display: flex; gap: 8px; align-items: center; justify-content: center; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); color: #fff; }
 .pvbar span { min-width: 64px; text-align: center; }
 #wf > .btn.sm { margin: 4px 0 14px; }
+.uact { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
