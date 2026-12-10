@@ -38,3 +38,27 @@ No business claims and no medical advice in the app. Species and food names are 
 | `app/tests/*` | ۲ تست |
 
 Git: each tab adds and commits only its own files. LEON CODER merges and publishes on «تایید».
+
+## v2: medicines, prescriptions, water (owner 2026-12-10)
+
+The owner's words: record their medicines; when they go to the vet, attach a photo of the prescription; record when the water
+is changed and which medicines went into it the night before, so he knows which medicine to pour; record illnesses, so he
+knows which bird gets which medicine and when.
+
+1. **Medicine cabinet («داروها»)**: collection `meds` {id, n (name), form (قطره/پودر/قرص/شربت/پماد/سایر), note, photo?}.
+   Health forms pick a medicine from here, or add a new one on the spot.
+2. **Vet visit + prescription**: a health event of kind `vet` gets `photos: [..]` (camera or gallery, one or more), plus
+   `illness` (free text) and the courses started from it (`from: <event id>` on each course).
+3. **Illness («بیماری»)**: a health event of kind `sick` {bird or cage, illness, start, end?}. A course can point to it (`for`).
+4. **Medicine course**, extended: `med` (id in meds), `route`: `water` (in the drinking water) or `direct` (dropped/given by
+   hand), `target`: a bird id or a cage, `amount` (free text such as «۲ قطره در ۱ لیتر»), `times` per day, start, end?.
+5. **Water («آب»)**: collection `water` {id, cage, at (ms), by, meds: [{med, amount}], note}. One record each time a cage's
+   water is changed.
+   - **Tonight's water**, per cage: the `water` courses active for that cage, or for any living bird in it, on that day.
+     Shown as «امشب در آب قفس X بریزید: …».
+   - Shown on «امروز» with a button «آب عوض شد». It records a `water` row with those medicines pre-filled and editable.
+   - **Last water change** per cage: when it was, who changed it and what went in.
+6. **«امروز»** adds: tonight's water per cage, plus the `direct` doses due (already there).
+   The bird page adds: active illness + courses + prescription photos.
+
+No doses or medical advice come from the app: every amount is typed by the owner's people.
