@@ -314,12 +314,12 @@ function peopleView() {
 function gateView() {
   const first = !DB.hasUsers(), L = DB.all("users").filter(u => !u.off), last = lsGet("lastUser"), pre = (L.find(u => u.id === last) || (L.length === 1 ? L[0] : {})).name || "";
   main().innerHTML = `<div class="gate"><div class="gbox">${mascot("happy")}<h1>${esc(T.app.name)}</h1>
-    <p class="note">${esc(first ? T.people.add.replace("+ ", "") : T.people.whoAreYou)}</p>
+    <p class="note">${esc(first ? "اولین نفر را بسازید: نام و رمز خودتان" : T.people.whoAreYou)}</p>
     ${!first && L.length > 1 ? `<div class="users">${L.map(u => `<button type="button" class="chip${u.name === pre ? " on" : ""}" data-a="pickuser" data-n="${esc(u.name)}">${esc(u.name)}</button>`).join("")}</div>` : ""}
     <form id="lg" class="card" novalidate>${field(T.people.name, "n", pre, { auto: "username" })}${field(T.people.password, "p", "", { type: "password", auto: first ? "new-password" : "current-password" })}
       <p class="err" id="lerr"></p><button class="btn pri wide">${esc(first ? T.common.save : T.people.signIn)}</button></form>
     ${first ? `<p class="note">${esc(HELP.people.p[0])}</p>` : ""}
-    <button class="btn ghost sm" data-a="theme">${ico("moon")} ${esc(T.settings.theme)}</button></div></div>`;
+    <button class="btn ghost sm thm" data-a="theme">${ico("moon")}<span>${esc(T.settings.theme)}</span></button></div></div>`;
   const f = $("#lg"); (pre ? f.p : f.n).focus();
   f.onsubmit = async e => { e.preventDefault(); const err = $("#lerr"), b = f.querySelector("button"); if (!f.n.value.trim() || !f.p.value) return err.textContent = T.common.required;
     b.disabled = true;

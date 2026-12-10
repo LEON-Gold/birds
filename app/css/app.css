@@ -88,6 +88,8 @@ svg { display: block; }
 .btn.danger { color: var(--care); border-color: color-mix(in srgb, var(--care) 40%, var(--line)); background: transparent; }
 .btn.sm { min-height: 34px; padding: 5px 12px; font-size: 13px; border-radius: 10px; }
 .btn.wide { width: 100%; }
+.btn svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.btn.thm { white-space: nowrap; margin-top: 14px; color: var(--muted); }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .f { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
