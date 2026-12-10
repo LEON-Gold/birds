@@ -1,0 +1,7 @@
+{
+  "platform": "docker",
+  "app": "birds",
+  "port": 3000,
+  "build": { "dockerfile": "server/Dockerfile" },
+  "disks": [{ "name": "data", "mountTo": "/data" }]
+}
