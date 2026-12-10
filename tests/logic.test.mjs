@@ -149,26 +149,17 @@ check("planFor: the bird's own and its cage's plans, not paused or deleted", B.p
 const root = path.dirname(path.dirname(import.meta.filename)); // app/
 const CHROME = process.env.CHROME || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const files = new Map(); let n = 0;
-const gh = http.createServer(async (q, r) => {
-  const H = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization, Content-Type, If-None-Match, Accept", "Access-Control-Allow-Methods": "GET, PUT, OPTIONS", "Access-Control-Expose-Headers": "ETag" };
-  if (q.method === "OPTIONS") { r.writeHead(204, H); return r.end(); }
-  if (q.headers.authorization !== "Bearer good-key") { r.writeHead(401, H); return r.end("{}"); }
-  const m = /^\/repo(?:\/contents\/(.+))?$/.exec(new URL(q.url, "http://x").pathname);
-  if (!m) { r.writeHead(404, H); return r.end("{}"); }
-  if (!m[1]) { r.writeHead(200, { ...H, "Content-Type": "application/json" }); return r.end(JSON.stringify({ permissions: { push: true } })); }
-  const f = files.get(m[1]);
-  if (q.method === "GET") { if (!f) { r.writeHead(404, H); return r.end("{}"); }
-    if (/raw/.test(q.headers.accept || "")) { r.writeHead(200, H); return r.end(Buffer.from(f.b64, "base64")); }
-    if (q.headers["if-none-match"] === '"' + f.sha + '"') { r.writeHead(304, H); return r.end(); }
-    r.writeHead(200, { ...H, "Content-Type": "application/json", ETag: '"' + f.sha + '"' }); return r.end(JSON.stringify({ sha: f.sha, content: f.b64, encoding: "base64" })); }
-  let b = ""; for await (const c of q) b += c; const j = JSON.parse(b);
-  if (f && j.sha !== f.sha) { r.writeHead(f && !j.sha ? 422 : 409, H); return r.end("{}"); }
-  const s = "s" + (++n); files.set(m[1], { sha: s, b64: j.content }); r.writeHead(200, { ...H, "Content-Type": "application/json" }); r.end(JSON.stringify({ content: { sha: s } }));
-}).listen(8801);
-// the app's own files, plus one test page that loads only the store (the screens are tab ۰'s, not needed here)
+// the real family server (server/index.mjs) on a throw-away data dir, and a page that loads only the store; /api/* is
+// passed through to the server so the store talks to it on the same address, as on the phone
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), "birds-logic-data-"));
+const srv = spawn(process.execPath, [path.join(path.dirname(root), "server/index.mjs")], { env: { ...process.env, PORT: "8801", DATA_DIR: DATA }, stdio: ["ignore", "pipe", "inherit"] });
+await new Promise(r => srv.stdout.once("data", r));
+const dbFile = () => { try { return JSON.parse(fs.readFileSync(path.join(DATA, "db.json"), "utf8")); } catch { return { data: {} }; } };
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css" };
-const site = http.createServer((q, r) => { const p = decodeURIComponent(new URL(q.url, "http://x").pathname);
+const site = http.createServer(async (q, r) => { const p = decodeURIComponent(new URL(q.url, "http://x").pathname);
+  if (p.startsWith("/api/")) { const parts = []; for await (const c of q) parts.push(c);
+    const f = await fetch("http://127.0.0.1:8801" + q.url, { method: q.method, headers: Object.fromEntries(["authorization", "content-type"].filter(k => q.headers[k]).map(k => [k, q.headers[k]])), body: parts.length ? Buffer.concat(parts) : undefined });
+    r.writeHead(f.status, { "Content-Type": f.headers.get("content-type") || "application/json" }); return r.end(Buffer.from(await f.arrayBuffer())); }
   if (p === "/__store.html") { r.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); return r.end(`<!doctype html><meta charset="utf-8"><script type="module">import * as S from "./js/store.js"; await S.init(); window.S = S; window.ready = 1;</script>`); }
   const f = path.join(root, p);
   if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory() || p.includes("/tests/")) { r.writeHead(404); return r.end(); }
@@ -187,25 +178,26 @@ try {
     const { result: { targetId } } = await send("Target.createTarget", { url: "about:blank", browserContextId });
     const { result: { sessionId } } = await send("Target.attachToTarget", { targetId, flatten: true });
     for (const d of ["Page", "Runtime"]) await send(d + ".enable", {}, sessionId);
-    await send("Page.addScriptToEvaluateOnNewDocument", { source: "localStorage.setItem('birds.testApi','http://127.0.0.1:8801/repo')" }, sessionId);
     await send("Page.navigate", { url: "http://127.0.0.1:8783/__store.html" }, sessionId);
     for (let i = 0; i < 40; i++) { await sleep(100); const r = await send("Runtime.evaluate", { expression: "!!window.ready", returnByValue: true }, sessionId); if (r.result.result.value) break; }
     return async js => { const r = await send("Runtime.evaluate", { expression: `(async()=>{const S=window.S;${js}})()`, awaitPromise: true, returnByValue: true }, sessionId);
       if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || "eval failed"); return r.result.result.value; };
   };
   const A = await phone(), Bp = await phone();
-  const bad = await A("try{await S.connect('bad-key');return 'connected'}catch(e){return 'refused '+(e.status||'')}");
-  check("sync: a wrong GitHub key is refused", /^refused/.test(bad), bad);
-  const ali = await A("const u=await S.addUser('علی','pass-1234');await S.login('علی','pass-1234');return S.me()&&S.me().id");
+  check("empty server: the phone knows no one exists yet (first-run screen)", (await A("return S.hasUsers()")) === false);
+  const nos = await A("const r=await fetch('api/sync',{method:'POST',body:'{}'});return r.status");
+  check("sync without signing in is refused by the server (401)", nos === 401, String(nos));
+  const ali = await A("const u=await S.addUser('علی','pass-1234');return S.me()&&S.me().id");
+  check("the first person signs up and is signed in on phone A", !!ali);
   const b1 = await A("return S.save('birds',{name:'پری',species:'قناری',status:'alive'})");
   check("save stamps id, u and by (the signed-in user)", !!b1.id && b1.u > 0 && b1.by === ali, JSON.stringify(b1));
-  await A("await S.connect('good-key');");
-  check("phone A shared its data (db.json on GitHub, no password in clear)", files.has("db.json") && !Buffer.from(files.get("db.json").b64, "base64").toString().includes("pass-1234"));
-  await Bp("await S.connect('good-key');");
-  check("phone B joins with the key and gets the bird, with who made it", (await Bp(`return S.get('birds','${b1.id}')`) || {}).by === ali);
-  const bLogin = await Bp("const u=await S.login('علی','pass-1234');const w=await S.login('علی','wrong');return [!!u, !w]");
-  check("on phone B the same name + password signs in; a wrong one does not", bLogin[0] && bLogin[1], JSON.stringify(bLogin));
-  const sara = await Bp("const u=await S.addUser('سارا','pass-5678');await S.login('سارا','pass-5678');return S.me().id");
+  await A("await S.sync();"); await sleep(200);
+  check("phone A shared its data with the server (db.json has the bird; no password in clear in the data dir)", !!(dbFile().data.birds || {})[b1.id] && ![fs.readFileSync(path.join(DATA, "db.json"), "utf8"), fs.readFileSync(path.join(DATA, "auth.json"), "utf8")].some(t => t.includes("pass-1234")));
+  const bLogin = await Bp("const w=await S.login('علی','wrong');const u=await S.login('علی','pass-1234');return [!!u, !w]");
+  check("on phone B a wrong password is refused, then the right one signs in", bLogin[0] && bLogin[1], JSON.stringify(bLogin));
+  await Bp("await S.sync();");
+  check("phone B gets the bird, with who made it", (await Bp(`return S.get('birds','${b1.id}')`) || {}).by === ali);
+  const sara = await Bp("await S.addUser('سارا','pass-5678');S.logout();await S.login('سارا','pass-5678');return S.me().id");
   // both phones change the same bird without syncing in between: A first, B 50 ms later → B's copy is newer and wins
   await A(`S.save('birds',{...S.get('birds','${b1.id}'),cage:'قفس A'});`); await sleep(50);
   await Bp(`S.save('birds',{...S.get('birds','${b1.id}'),cage:'قفس B'});`);
@@ -221,7 +213,7 @@ try {
   const b2 = await A("return S.save('birds',{name:'موقت'})"); for (let k = 0; k < 2; k++) { await A("await S.sync();"); await Bp("await S.sync();"); }
   await sleep(30); await A(`S.remove('birds','${b2.id}');`);
   for (let k = 0; k < 2; k++) { await A("await S.sync();"); await Bp("await S.sync();"); }
-  check("delete on A: gone on A and B, the tombstone (del:true) is kept and shared", !(await A(`return S.get('birds','${b2.id}')`)) && !(await Bp(`return S.get('birds','${b2.id}')`)) && JSON.parse(Buffer.from(files.get("db.json").b64, "base64").toString()).birds[b2.id].del === true);
+  check("delete on A: gone on A and B, the tombstone (del:true) is kept and shared", !(await A(`return S.get('birds','${b2.id}')`)) && !(await Bp(`return S.get('birds','${b2.id}')`)) && (await sleep(200), dbFile().data.birds[b2.id].del === true));
   // an edit on B made BEFORE the delete (older) must not bring it back
   const b3 = await A("return S.save('birds',{name:'دوم'})"); for (let k = 0; k < 2; k++) { await A("await S.sync();"); await Bp("await S.sync();"); }
   await Bp(`S.save('birds',{...S.get('birds','${b3.id}'),notes:'قدیمی‌تر'});`); await sleep(50); await A(`S.remove('birds','${b3.id}');`);
@@ -245,6 +237,6 @@ try {
   check("a backup restored on a new phone has the birds, ticks and users", (await C3("return [S.all('birds').length,S.all('feeds').length,S.all('users').length].join()")) === (await A("return [S.all('birds').length,S.all('feeds').length,S.all('users').length].join()")));
   check("no page errors", errors.length === 0, errors.join(" | "));
 } catch (e) { check("the sync part finished", false, e.message); }
-finally { ws && ws.close(); chrome.kill(); site.close(); gh.close(); }
+finally { ws && ws.close(); chrome.kill(); site.close(); if (srv.exitCode === null) { const e = new Promise(r => srv.once("exit", r)); srv.kill("SIGTERM"); await e; } fs.rmSync(DATA, { recursive: true, force: true }); }
 console.log(fails ? `\n${fails} FAIL` : "\nall ok");
 process.exit(fails ? 1 : 0);
