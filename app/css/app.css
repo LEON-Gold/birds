@@ -10,9 +10,10 @@
   color-scheme: dark;
 }
 :root[data-theme="light"] {
-  --bg: #f4f2ea; --bg2: #ebe8dc; --surface: #ffffff; --surface2: #f0eee5; --line: #dedad0;
-  --text: #1e2a25; --muted: #66736c; --accent: #3e7d58; --accent2: #2f6546; --on-accent: #ffffff;
-  --seed: #a87a12; --care: #b9503b; --sky: #3a6f94; --shadow: 0 1px 2px rgba(30,42,37,.06), 0 6px 18px rgba(30,42,37,.06);
+  /* soft sage paper (owner 2026-12-10: the old light was too bright in sunlight): no pure white, no black, AA contrast */
+  --bg: #e7eae2; --bg2: #dce0d5; --surface: #eef0e8; --surface2: #e1e5da; --line: #cfd5c8;
+  --text: #33423a; --muted: #56635b; --accent: #43705a; --accent2: #38604c; --on-accent: #eef1ea;
+  --seed: #7a6128; --care: #9c4f3e; --sky: #3d6279; --shadow: 0 1px 2px rgba(40,56,46,.05), 0 4px 14px rgba(40,56,46,.05);
   color-scheme: light;
 }
 * { box-sizing: border-box; }
@@ -118,6 +119,7 @@ svg { display: block; }
 .tick svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; opacity: 0; }
 .tick.on { background: var(--seed); border-color: var(--seed); color: #2a2006; }
 .tick.on svg { opacity: 1; }
+[data-theme=light] .tick.on { background: color-mix(in srgb, var(--seed) 18%, var(--surface)); border-color: color-mix(in srgb, var(--seed) 55%, var(--surface)); color: var(--seed); }
 .due.done .t { color: var(--muted); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--muted) 60%, transparent); }
 .kindic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex: none; background: color-mix(in srgb, var(--seed) 14%, transparent); color: var(--seed); }
 .kindic.med { background: color-mix(in srgb, var(--care) 14%, transparent); color: var(--care); }
@@ -170,12 +172,12 @@ svg { display: block; }
 /* ---------- toast ---------- */
 #toast { position: fixed; z-index: 50; inset-inline: 16px; bottom: calc(90px + env(safe-area-inset-bottom)); margin: 0 auto; max-width: 360px; background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 14px; text-align: center; font-weight: 600; opacity: 0; transform: translateY(10px); transition: .2s; pointer-events: none; }
 #toast.on { opacity: 1; transform: none; }
-#toast.bad { background: var(--care); color: #fff; }
+#toast.bad { background: var(--care); color: var(--on-accent); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 
 /* ---------- v2: medicines, water, prescriptions ---------- */
 :root { --water: #4fa3d9; }
-[data-theme=light] { --water: #1f6fa8; }
+[data-theme=light] { --water: #2f6688; }
 .kindic.water { background: color-mix(in srgb, var(--water) 16%, transparent); color: var(--water); }
 .kindic.sick { background: color-mix(in srgb, var(--care) 14%, transparent); color: var(--care); }
 .card.water { background: color-mix(in srgb, var(--water) 8%, var(--surface)); border-color: color-mix(in srgb, var(--water) 35%, var(--line)); }

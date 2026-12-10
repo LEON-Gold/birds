@@ -1,7 +1,7 @@
 // offline: the app's own files are kept on the phone; data lives in IndexedDB (store.js), so nothing here touches it.
 // Bump V whenever a file below changes, so phones fetch the new copy.
-const V = "birds-v5";
-const FILES = ["./", "index.html", "css/app.css?v=5", "js/app.js?v=5", "js/store.js", "js/birds.js", "js/jalali.js", "js/text.js",
+const V = "birds-v6";
+const FILES = ["./", "index.html", "css/app.css?v=6", "js/app.js?v=6", "js/store.js", "js/birds.js", "js/jalali.js", "js/text.js",
   "fonts/vazirmatn-arabic.woff2", "fonts/vazirmatn-latin.woff2", "icon.svg", "icon-180.png", "icon-512.png", "manifest.webmanifest"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(K => Promise.all(K.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
