@@ -73,7 +73,7 @@ export const LISTS = {
   ],
   units: [{ id: "g", n: "گرم" }, { id: "spoon", n: "قاشق" }, { id: "piece", n: "تکه" }, { id: "bowl", n: "ظرف" }, { id: "pinch", n: "کمی" }],
   healthTypes: [
-    { id: "sick", n: "بیماری" }, { id: "vet", n: "مراجعه به دامپزشک" }, { id: "course", n: "دوره‌ی دارو" }, { id: "weight", n: "وزن" },
+    { id: "sick", n: "بیماری" }, { id: "vet", n: "مراجعه به دامپزشک" }, { id: "med", n: "دوره‌ی دارو" }, { id: "weight", n: "وزن" },
     { id: "moult", n: "پرریزی" }, { id: "injury", n: "آسیب" }, { id: "eggs", n: "تخم‌گذاری" }, { id: "hatch", n: "جوجه‌آوری" },
     { id: "nail", n: "کوتاه کردن ناخن یا نوک" }, { id: "bath", n: "حمام" }, { id: "other", n: "سایر" },
   ],
