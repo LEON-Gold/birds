@@ -6,7 +6,7 @@
 //
 // API (for the screens, tab ۰):
 //   await init()                    open the device database, start syncing if a key is set
-//   COLS                            ["birds","plans","feeds","health","doses","users","settings","lists"]
+//   COLS                            ["birds","plans","feeds","health","doses","users","settings","lists","meds","water"]
 //   all(col) → [rec]                live records (no tombstones)        get(col, id) → rec | null
 //   save(col, rec) → rec            new (no id) or changed record; sets id, u, by (the signed-in user)
 //   remove(col, id)                 tombstone
@@ -20,7 +20,7 @@
 //   Passwords are kept only as PBKDF2 hashes (salt per user); the signed-in user's id stays on this device only.
 
 const CFG = { owner: "LEON-Gold", repo: "birds-data", branch: "main", file: "db.json" }; // placeholder: no repo yet
-export const COLS = ["birds", "plans", "feeds", "health", "doses", "users", "settings", "lists"];
+export const COLS = ["birds", "plans", "feeds", "health", "doses", "users", "settings", "lists", "meds", "water"];
 const P = "birds."; // localStorage prefix
 const lsGet = k => { try { return localStorage.getItem(P + k); } catch { return null; } };
 const lsSet = (k, v) => { try { v == null ? localStorage.removeItem(P + k) : localStorage.setItem(P + k, v); } catch {} };
