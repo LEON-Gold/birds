@@ -55,7 +55,7 @@ const ICON = {
   settings: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
   back: "M9 6l6 6-6 6", plus: "M12 5v14M5 12h14", check: "M5 12.5l4.5 4.5L19 7.5", help: "M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
   moon: "M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z", pill: "M10.5 20.5a5 5 0 0 1-7-7l6-6a5 5 0 0 1 7 7zM8.5 8.5l7 7",
-  seed: "M12 3c4 3 6 7 6 10a6 6 0 0 1-12 0c0-3 2-7 6-10zM12 9v8",
+  seed: "M12 3c4 3 6 7 6 10a6 6 0 0 1-12 0c0-3 2-7 6-10zM12 9v8", drop: "M12 3.5s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11zM9.5 15a2.5 2.5 0 0 0 2.5 2.5", cam: "M4 8h3l2-2.5h6L17 8h3v11H4zM12 10.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z",
 };
 const ico = k => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[k]}"/></svg>`;
 /* «پری» the little feather-bird: round body, one wing, a tuft. Colours follow the theme. */
@@ -95,18 +95,18 @@ function helpSheet(k) {
 }
 const field = (label, name, val, o = {}) => `<label class="f${o.wide ? " wide" : ""}"><span>${esc(label)}</span>${o.sel != null ? `<select name="${name}">${o.sel}</select>`
   : o.area ? `<textarea name="${name}">${esc(val)}</textarea>` : `<input name="${name}" value="${esc(val ?? "")}"${o.num ? ' inputmode="decimal" class="num"' : ""}${o.ph ? ` placeholder="${esc(o.ph)}"` : ""}${o.list ? ` list="${o.list}"` : ""}${o.auto ? ` autocomplete="${o.auto}"` : ""}${o.type ? ` type="${o.type}"` : ""}>`}</label>`;
-const dateField = (label, name, d, o = {}) => field(label, name, d ? dstr(d) : "", { ...o, num: 1, ph: "۱۴۰۵/۰۹/۱۹" });
+const dateField = (label, name, d, o = {}) => field(label, name, d ? dstr(d) : "", { num: 1, ph: "۱۴۰۵/۰۹/۱۹", ...o });
 const readDay = (v, need) => { const s = String(v || "").trim(); if (!s) return need ? null : 0; return J.parse(latin(s)); };
 
 // ---------- today ----------
 function todayView() {
-  const d = day(), birds = DB.all("birds"), L = B.dueToday(DB.all("plans"), DB.all("health"), DB.all("feeds"), DB.all("doses"), d, birds);
+  const d = day(), birds = DB.all("birds"), L = B.dueToday(DB.all("plans"), DB.all("health"), DB.all("feeds"), DB.all("doses"), d, birds, allOf("meds"));
   const done = L.filter(x => x.done).length, F = L.filter(x => x.type === "food"), M = L.filter(x => x.type === "med");
   const who = x => x.bird ? birdName(x.bird) : x.cage ? nameIn("cages", x.cage) : "—";
   const item = x => `<div class="due${x.done ? " done" : ""}"><span class="kindic${x.type === "med" ? " med" : ""}">${ico(x.type === "med" ? "pill" : "seed")}</span>
     <div class="m"><span class="t">${esc(x.type === "food" ? nameIn("foods", x.label) : x.label || "—")}${x.amount !== "" ? `، ${esc(faD(x.amount))} ${esc(nameIn("units", x.unit))}` : ""}</span>
       <span class="s">${x.bird ? `<a href="#/bird/${esc(x.bird)}">${esc(who(x))}</a>` : esc(who(x))}${x.of > 1 ? `، نوبت ${faD(x.slot + 1)} از ${faD(x.of)}` : ""}${x.done ? `، ${esc(T.today.given)}${x.by ? "، " + esc(userName(x.by)) : ""}${x.at ? "، " + hm(x.at) : ""}` : ""}</span></div>
-    <button class="tick${x.done ? " on" : ""}" data-a="tick" data-type="${x.type}" data-ref="${esc(x.ref)}" data-slot="${x.slot}" data-tick="${esc(x.tick)}" aria-pressed="${x.done}" aria-label="${esc(T.today.given)}">${ico("check")}</button></div>`;
+    <button class="tick${x.done ? " on" : ""}" data-a="tick" data-type="${x.type}" data-ref="${esc(x.ref)}" data-slot="${x.slot}" data-tick="${esc(x.tick)}" data-bird="${x.type === "med" && String(x.key).split(":").length > 3 ? esc(x.bird || "") : ""}" aria-pressed="${x.done}" aria-label="${esc(T.today.given)}">${ico("check")}</button></div>`;
   const recent = DB.all("health").filter(h => h.kind !== "med" && h.day).sort((a, b) => b.day - a.day || (b.u || 0) - (a.u || 0)).slice(0, 4);
   const pct = L.length ? Math.round(done / L.length * 100) : 0, all = L.length && done === L.length;
   shell(T.today.title, `<section class="card hello">${mascot(all ? "happy" : "")}<div class="m" style="flex:1;min-width:0"><b>${dlong(d)}</b>
@@ -114,8 +114,9 @@ function todayView() {
       ${L.length ? `<div class="prog" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>` : ""}</div></section>
     ${F.length ? `<section class="card"><h2>${esc(T.today.foodDue)} <small>${faD(F.filter(x => x.done).length)} / ${faD(F.length)}</small></h2>${F.map(item).join("")}</section>` : ""}
     ${M.length ? `<section class="card"><h2>${esc(T.today.doseDue)} <small>${faD(M.filter(x => x.done).length)} / ${faD(M.length)}</small></h2>${M.map(item).join("")}</section>` : ""}
+    ${waterCards()}
     ${!L.length ? `<section class="card"><div class="empty">${mascot()}<p>${esc(T.today.nothingDue)}</p><div class="actions" style="justify-content:center"><a class="btn sm" href="#/plan/new">${esc(T.food.addPlan)}</a><a class="btn sm ghost" href="#/health/new">${esc(T.health.add)}</a></div></div></section>` : ""}
-    ${recent.length ? `<section class="card"><h2>${esc(T.today.latest)}</h2>${recent.map(h => `<a class="row" href="#/health/${esc(h.id)}"><div class="m"><span class="t">${esc(birdName(h.bird))}، ${esc(KIND(h.kind))}${h.kind === "weight" ? `، ${fa(h.weight)} گرم` : ""}</span><span class="s">${when(h.day)}${h.note ? "، " + esc(h.note) : ""}</span></div></a>`).join("")}</section>` : ""}`,
+    ${recent.length ? `<section class="card"><h2>${esc(T.today.latest)}</h2>${recent.map(h => `<a class="row" href="#/health/${esc(h.id)}"><div class="m"><span class="t">${esc(tgtName(h))}، ${esc(KIND(h.kind))}${h.illness ? "، " + esc(h.illness) : ""}${h.kind === "weight" ? `، ${fa(h.weight)} گرم` : ""}</span><span class="s">${when(h.day)}${h.note ? "، " + esc(h.note) : ""}</span></div></a>`).join("")}</section>` : ""}`,
     { help: "today", happy: all });
 }
 
@@ -157,7 +158,7 @@ function birdView(id) {
   const F = B.family(DB.all("birds"), id), H = B.healthOf(DB.all("health"), id), P = B.planFor(DB.all("plans"), b), W = B.weights(DB.all("health"), id), d = day();
   const fam = (lab, x) => x ? `<a href="#/bird/${esc(x.id)}"><small>${esc(lab)}</small><b>${esc(x.name || "—")}</b></a>` : `<div><small>${esc(lab)}</small><b class="note" style="margin:0">${esc(T.bird.noParent)}</b></div>`;
   const ev = h => { const c = h.kind === "med" ? B.course(h, d, DB.all("doses")) : null, cls = h.kind === "med" ? "care" : h.kind === "weight" ? "seed" : "";
-    return `<a class="ev ${cls}" href="#/health/${esc(h.id)}" style="display:block"><span class="t">${esc(KIND(h.kind))}${h.kind === "med" && h.med ? "، " + esc(h.med) : ""}${h.kind === "weight" ? `، ${fa(h.weight)} گرم` : ""}
+    return `<a class="ev ${cls}" href="#/health/${esc(h.id)}" style="display:block"><span class="t">${esc(KIND(h.kind))}${h.kind === "med" && h.med ? "، " + esc(medName(h.med)) : ""}${h.illness ? "، " + esc(h.illness) : ""}${h.kind === "weight" ? `، ${fa(h.weight)} گرم` : ""}
       ${c ? (c.active ? `<em class="tag care">${esc(T.health.ongoing)}</em>` : c.ended ? `<em class="tag">${esc(T.health.finished)}</em>` : "") : ""}</span>
       <span class="s" style="display:block">${h.kind === "med" ? `${range(h)}${c && c.active && c.left != null ? `، ${faD(c.left)} ${esc(T.health.daysLeft)}` : ""}` : when(h.day)}${h.note ? "، " + esc(h.note) : ""}</span></a>`; };
   shell(b.name || "—", `<div class="hero${cur ? "" : " empty"}">${cur ? `<img data-photo="${esc(cur)}" alt="${esc(b.name || "")}">` : mascot()}</div>
@@ -167,10 +168,11 @@ function birdView(id) {
       <div class="kv"><span>${esc(T.bird.sex)}</span><b class="sx ${b.sex || "u"}">${esc(SEX[b.sex || "u"])}</b></div>
       ${b.ring ? `<div class="kv"><span>${esc(T.bird.ring)}</span><b class="num">${esc(faD(b.ring))}</b></div>` : ""}${b.color ? `<div class="kv"><span>${esc(T.bird.color)}</span><b>${esc(b.color)}</b></div>` : ""}
       <div class="kv"><span>${esc(T.bird.age)}</span><b>${b.hatch ? `${ageStr(b) || "—"} <small class="note">(${dstr(b.hatch)})</small>` : esc(T.bird.ageUnknown)}</b></div>
-      ${b.cage ? `<div class="kv"><span>${esc(T.bird.cage)}</span><b>${esc(nameIn("cages", b.cage))}</b></div>` : ""}
+      ${b.cage ? `<div class="kv"><span>${esc(T.bird.cage)}</span><b><a href="#/cage/${encodeURIComponent(b.cage)}">${esc(nameIn("cages", b.cage))}</a></b></div>` : ""}
       <div class="kv"><span>${esc(T.bird.status)}</span><b>${esc(STATUS[b.status || "alive"])}</b></div>
       ${b.notes ? `<p class="note" style="white-space:pre-wrap">${esc(b.notes)}</p>` : ""}
       <div class="actions"><a class="btn sm" href="#/bird/${esc(id)}/edit">${esc(T.common.edit)}</a><a class="btn sm ghost" href="#/health/new?bird=${esc(id)}">${esc(T.health.add)}</a></div></section>
+    ${careCard(b)}
     <section class="card"><h2>${esc(T.bird.family)}</h2><div class="fam">${fam(T.bird.father, F.father)}${fam(T.bird.mother, F.mother)}</div>
       ${F.children.length ? `<h2 style="margin-top:12px">${esc(T.bird.children)} <small>${faD(F.children.length)}</small></h2>${F.children.map(birdRow).join("")}` : ""}</section>
     <section class="card"><h2>${esc(T.health.weightChart)}</h2>${weightChart(W) || `<p class="note">—</p>`}
@@ -253,47 +255,171 @@ function healthView() {
   const d = day(), k = S.hk || "all", H = DB.all("health"), doses = DB.all("doses");
   const C = H.filter(h => h.kind === "med").map(h => ({ h, c: B.course(h, d, doses) })).sort((a, b) => (b.c.active - a.c.active) || (b.h.start || 0) - (a.h.start || 0));
   const E = H.filter(h => h.kind !== "med").sort((a, b) => (b.day || 0) - (a.day || 0) || (b.u || 0) - (a.u || 0));
-  const card = ({ h, c }) => `<a class="row" href="#/health/${esc(h.id)}"><span class="kindic med">${ico("pill")}</span><div class="m"><span class="t">${esc(birdName(h.bird))}، ${esc(h.med || "—")}${c.active ? `<em class="tag care">${esc(T.health.ongoing)}</em>` : c.ended ? `<em class="tag">${esc(T.health.finished)}</em>` : `<em class="tag seed">${dstr(h.start)}</em>`}</span>
+  const card = ({ h, c }) => `<a class="row" href="#/health/${esc(h.id)}"><span class="kindic med">${ico("pill")}</span><div class="m"><span class="t">${esc(tgtName(h))}، ${esc(medName(h.med))}${h.route === "water" ? `<em class="tag">${esc(T.course.routes.water)}</em>` : ""}${c.active ? `<em class="tag care">${esc(T.health.ongoing)}</em>` : c.ended ? `<em class="tag">${esc(T.health.finished)}</em>` : `<em class="tag seed">${dstr(h.start)}</em>`}</span>
     <span class="s">${range(h)}، ${faD(h.perDay || 1)} ${esc(T.common.times)} در روز${c.active ? (c.open ? `، روز ${faD(c.day)}` : `، روز ${faD(c.day)} از ${faD(c.days)}`) : ""}${c.doses && !c.open ? `، ${faD(c.given || 0)} از ${faD(c.doses)} ${esc(T.health.dose)}` : ""}${c.active && c.left != null ? `، ${faD(c.left)} ${esc(T.health.daysLeft)}` : ""}</span>
     ${c.doses && !c.open ? `<div class="prog"><i style="width:${Math.min(100, Math.round((c.given || 0) / c.doses * 100))}%"></i></div>` : ""}</div></a>`;
-  const evRow = h => `<a class="row" href="#/health/${esc(h.id)}"><div class="m"><span class="t">${esc(birdName(h.bird))}، ${esc(KIND(h.kind))}${h.kind === "weight" ? `، ${fa(h.weight)} گرم` : ""}</span><span class="s">${when(h.day)}${h.note ? "، " + esc(h.note) : ""}</span></div></a>`;
-  shell(T.health.title, `<div class="seg" role="group">${[["all", T.common.all], ["course", T.health.course], ["event", T.health.event]].map(([x, t]) => `<button data-a="hk" data-k="${x}" class="${k === x ? "on" : ""}" aria-pressed="${k === x}">${esc(t)}</button>`).join("")}</div>
+  const evRow = h => `<a class="row" href="#/health/${esc(h.id)}"><div class="m"><span class="t">${esc(tgtName(h))}، ${esc(KIND(h.kind))}${h.illness ? "، " + esc(h.illness) : ""}${(h.photos || []).length ? `<em class="tag seed">${ico("cam")} ${faD(h.photos.length)}</em>` : ""}${h.kind === "sick" && onDay(h, d) ? `<em class="tag care">${esc(T.sick.ongoing)}</em>` : ""}${h.kind === "weight" ? `، ${fa(h.weight)} گرم` : ""}</span><span class="s">${when(h.day)}${h.note ? "، " + esc(h.note) : ""}</span></div></a>`;
+  shell(T.health.title, `<div class="quick top"><a class="btn sm ghost" href="#/meds">${ico("pill")} ${esc(T.meds.title)}</a></div><div class="seg" role="group">${[["all", T.common.all], ["course", T.health.course], ["event", T.health.event]].map(([x, t]) => `<button data-a="hk" data-k="${x}" class="${k === x ? "on" : ""}" aria-pressed="${k === x}">${esc(t)}</button>`).join("")}</div>
     ${k !== "event" && C.length ? `<section class="card"><h2>${esc(T.health.course)} <small>${faD(C.filter(x => x.c.active).length)} ${esc(T.health.ongoing)}</small></h2>${C.map(card).join("")}</section>` : ""}
     ${k !== "course" && E.length ? `<section class="card"><h2>${esc(T.health.event)}</h2>${E.slice(0, 200).map(evRow).join("")}</section>` : ""}
     ${(k === "course" ? !C.length : k === "event" ? !E.length : !H.length) ? `<section class="card"><div class="empty">${mascot()}<p>${esc(T.health.noEvents)}</p><a class="btn pri" href="#/health/new">${esc(T.health.add)}</a></div></section>` : ""}
+    <div class="quick"><a class="btn sm" href="#/health/new?kind=sick">${esc(T.sick.add)}</a><a class="btn sm" href="#/health/new?kind=vet">${esc(T.vet.add)}</a><a class="btn sm" href="#/health/new?kind=med">${esc(T.course.add)}</a><a class="btn sm ghost" href="#/meds">${ico("pill")} ${esc(T.meds.title)}</a></div>
     <p class="note">${esc(HELP.health.tips[0])}</p>`, { help: "health", fab: "#/health/new" });
 }
+// ---------- v2: medicines, illness, vet visits with prescriptions, water (PROJECT.md «v2») ----------
+const MEDFORMS = LISTS.medForms, formName = id => (MEDFORMS.find(x => x.id === id) || { n: id || "" }).n;
+const has = c => { try { DB.all(c); return true; } catch { return false; } };
+const allOf = c => has(c) ? DB.all(c) : [];
+const medName = id => { if (!id) return "—"; const m = has("meds") && DB.get("meds", id); return m ? m.n : String(id); }; // older courses kept the name itself
+const medsList = () => allOf("meds").sort((a, b) => String(a.n).localeCompare(String(b.n), "fa")).map(m => ({ id: m.id, n: m.n + (m.form ? "، " + formName(m.form) : "") }));
+const tgtName = h => h.bird ? birdName(h.bird) : h.cage ? nameIn("cages", h.cage) : "—";
+const aliveIn = cage => DB.all("birds").filter(b => b.cage === cage && (b.status || "alive") === "alive");
+const onDay = (h, d) => (h.start || h.day || 0) <= d && (!h.end || d <= h.end);
+const ST = () => ({ birds: DB.all("birds"), health: DB.all("health"), meds: allOf("meds"), water: allOf("water"), doses: DB.all("doses") });
+const cagesWithBirds = () => [...new Set(DB.all("birds").filter(b => b.cage && (b.status || "alive") === "alive").map(b => b.cage))];
+const V2 = {
+  waterTonight: (d = day()) => cagesWithBirds().map(cage => ({ cage, items: B.waterTonight(ST(), cage, d) })).filter(x => x.items.length),
+  lastWater: cage => B.lastWater(ST(), cage),
+  activeIllness: (b, d = day()) => B.activeIllness(ST(), b.id, d),
+  prescriptions: b => B.prescriptions(ST(), b.id),
+  activeCourses: (b, d = day()) => B.activeCourses(ST(), b.id, d),
+};
+/* full-screen photo view: swipe-free, «قبلی» / «بعدی» buttons and the count */
+function photoView(list, i = 0) {
+  const d = document.createElement("dialog"); d.className = "pv";
+  const paint = () => { d.innerHTML = `<img data-photo="${esc(list[i])}" alt=""><div class="pvbar"><button class="btn sm" data-p="-1"${i ? "" : " disabled"}>قبلی</button><span>${faD(i + 1)} از ${faD(list.length)}</span><button class="btn sm" data-p="1"${i < list.length - 1 ? "" : " disabled"}>بعدی</button><button class="btn sm pri" data-x>${esc(T.common.close)}</button></div>`; hydrate(d); };
+  document.body.append(d); paint(); d.showModal(); d.onclose = () => d.remove();
+  d.onclick = e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.x !== undefined) return d.close(); i = Math.max(0, Math.min(list.length - 1, i + +b.dataset.p)); paint(); };
+}
+const photoStrip = (L, add) => `<div class="thumbs">${L.map((p, i) => `<button type="button" data-a="pview" data-l="${esc(L.join(","))}" data-i="${i}" aria-label="${esc(T.common.photo)}"><img data-photo="${esc(p)}" alt=""></button>`).join("")}${add || ""}</div>`;
+
+// «داروها»
+function medsView() {
+  if (!has("meds")) return shell("داروها", `<section class="card"><p class="empty">بخش داروها هنوز آماده نیست.</p></section>`, { back: 1 });
+  const L = allOf("meds").sort((a, b) => String(a.n).localeCompare(String(b.n), "fa")), H = DB.all("health"), d = day();
+  shell("داروها", `<section class="card">${L.length ? L.map(m => { const on = H.filter(h => h.kind === "med" && h.med === m.id && onDay(h, d)).length;
+      return `<a class="row" href="#/med/${esc(m.id)}">${m.photo ? ph(m.photo) : `<span class="kindic med">${ico("pill")}</span>`}<div class="m"><span class="t">${esc(m.n)}${on ? `<em class="tag care">${faD(on)} دوره‌ی در جریان</em>` : ""}</span><span class="s">${esc([formName(m.form), m.note].filter(Boolean).join("، ")) || "&nbsp;"}</span></div></a>`; }).join("")
+    : `<div class="empty">${mascot()}<p>هنوز دارویی ثبت نشده.</p><a class="btn pri" href="#/med/new">+ دارو</a></div>`}</section>`, { back: 1, help: "health", fab: "#/med/new" });
+}
+function medForm(id) {
+  const old = id === "new" ? null : DB.get("meds", id); if (id !== "new" && !old) return go("#/meds");
+  if (!S.mf || S.mf.for !== location.hash) S.mf = { for: location.hash, photo: (old && old.photo) || "" };
+  const m = old || { form: "drop" };
+  shell(old ? "ویرایش دارو" : "داروی تازه", `<form id="mf" class="card" novalidate><div class="grid">${field("نام دارو", "n", m.n, { wide: 1 })}
+      ${field("شکل", "form", "", { sel: opts(MEDFORMS, m.form) })}<div class="f"><span>${esc(T.common.photo)}</span><div class="pickph" id="mph">${S.mf.photo ? `<span class="ph"><img data-photo="${esc(S.mf.photo)}" alt=""></span>` : ""}<label class="btn sm ghost">${esc(T.common.addPhoto)}<input type="file" accept="image/*" id="mpf" hidden></label></div></div>
+      ${field(T.common.notes, "note", m.note, { area: 1, wide: 1 })}</div><p class="err" id="merr"></p>
+      <div class="actions"><button class="btn pri">${esc(T.common.save)}</button><button type="button" class="btn ghost" data-a="back">${esc(T.common.cancel)}</button>${old ? `<button type="button" class="btn danger" data-a="del" data-c="meds" data-id="${esc(id)}">${esc(T.common.del)}</button>` : ""}</div></form>`, { back: 1 });
+  $("#mpf").onchange = async e => { const fl = e.target.files[0]; if (!fl) return; try { S.mf.photo = await DB.addPhoto(fl); medForm(id); } catch {} };
+  $("#mf").onsubmit = e => { e.preventDefault(); const f = e.target, n = f.n.value.trim(); if (!n) return $("#merr").textContent = `نام دارو: ${T.common.required}`;
+    if (allOf("meds").some(x => x.id !== id && x.n === n)) return $("#merr").textContent = `«${n}» هست.`;
+    DB.save("meds", { ...(old || {}), n, form: f.form.value, note: f.note.value.trim(), photo: S.mf.photo || "" }); S.mf = null; toast(T.common.saved); back(); };
+}
+/* a medicine added from inside a course form: just a name (and its form), so the form is not left */
+function quickMed() { const n = (prompt("نام داروی تازه") || "").trim(); if (!n) return ""; const ex = allOf("meds").find(x => x.n === n); return ex ? ex.id : DB.save("meds", { n, form: "" }).id; }
+
+// health forms: one screen, the fields follow the kind (sick, vet, med, weight, others)
 function healthForm(id, P) {
   const old = id === "new" ? null : DB.get("health", id); if (id !== "new" && !old) return go("#/health");
-  const h = old || { bird: P.get("bird") || "", kind: P.get("kind") || "sick", day: day(), start: day(), perDay: 1 };
-  const kind = S.hf && S.hf.for === id ? S.hf.kind : h.kind; S.hf = { for: id, kind };
+  const h = old || { bird: P.get("bird") || "", cage: P.get("cage") || "", kind: P.get("kind") || "sick", day: day(), start: day(), times: 1, route: "water", from: P.get("from") || "", for: P.get("for") || "" };
+  if (!S.hf || S.hf.for !== location.hash) S.hf = { for: location.hash, kind: h.kind, tgt: h.cage && !h.bird ? "cage" : "bird", route: h.route || "direct", photos: [...(h.photos || [])], med: h.med || "" };
+  const F = S.hf, kind = F.kind, isC = kind === "med", isV = kind === "vet", isS = kind === "sick", canCage = isC || isS;
+  const tgt = canCage ? F.tgt : "bird";
   const birds = DB.all("birds").sort((a, b) => String(a.name).localeCompare(String(b.name), "fa")).map(b => ({ id: b.id, n: b.name }));
-  const isC = kind === "med";
-  shell(old ? T.common.edit + "، " + T.health.title : T.health.add.replace("+ ", ""), `<form id="hf" class="card" novalidate>
-      <div class="grid">${field(T.bird.pickBird, "bird", "", { sel: opts(birds, h.bird, "—"), wide: 1 })}
-        ${field(T.health.type, "kind", "", { sel: opts(listOf("healthTypes"), kind), wide: 1 })}
-        ${isC ? `${field(T.health.medicine, "med", h.med, { wide: 1, list: "medl" })}<datalist id="medl">${listOf("meds").map(m => `<option value="${esc(m.n)}">`).join("")}</datalist>
-          ${field(T.health.dose, "dose", h.dose, { ph: T.common.optional })}${field(T.health.perDay, "perDay", faD(h.perDay || 1), { num: 1 })}
-          ${dateField(T.health.start, "start", h.start)}${dateField(T.health.end, "end", h.end, { ph: "ادامه دارد" })}`
-        : `${dateField(T.common.date, "day", h.day)}${kind === "weight" ? field(T.health.weight, "weight", h.weight ? faD(h.weight) : "", { num: 1 }) : ""}`}
+  const ills = DB.all("health").filter(x => x.kind === "sick" && onDay(x, day())).map(x => ({ id: x.id, n: `${tgtName(x)}: ${x.illness || x.note || KIND("sick")}` }));
+  const kinds = listOf("healthTypes");
+  const title = old ? `${T.common.edit}، ${KIND(kind)}` : isC ? "دوره‌ی دارو" : isV ? "مراجعه به دامپزشک" : isS ? "بیماری" : T.health.add.replace("+ ", "");
+  const from = h.from || P.get("from"), visit = from && DB.get("health", from);
+  shell(title, `<form id="hf" class="card" novalidate>
+      ${field(T.health.type, "kind", "", { sel: opts(kinds, kind) })}
+      ${canCage ? `<div class="seg" role="group">${[["bird", T.food.forBird], ["cage", T.food.forCage]].map(([k, t]) => `<button type="button" data-a="htgt" data-k="${k}" class="${tgt === k ? "on" : ""}" aria-pressed="${tgt === k}">${esc(t)}</button>`).join("")}</div>` : ""}
+      <div class="grid">${tgt === "cage" ? field(T.food.forCage, "cage", "", { sel: opts(listOf("cages"), h.cage, "—"), wide: 1 }) : field(T.bird.pickBird, "bird", "", { sel: opts(birds, h.bird, "—"), wide: 1 })}
+        ${isC ? `<label class="f wide"><span>${esc(T.health.medicine)}</span><select name="med">${opts(medsList(), F.med, "—")}<option value="+">+ داروی تازه…</option></select></label>
+          <div class="f wide"><span>راه دادن</span><div class="seg" role="group" style="margin:0">${[["water", "در آب"], ["direct", "مستقیم (قطره، دهان)"]].map(([k, t]) => `<button type="button" data-a="hroute" data-k="${k}" class="${F.route === k ? "on" : ""}" aria-pressed="${F.route === k}">${t}</button>`).join("")}</div></div>
+          ${field("مقدار", "amount", h.amount || h.dose || "", { ph: F.route === "water" ? "مثلاً ۲ قطره در ۱ لیتر" : "مثلاً ۱ قطره", wide: 1 })}
+          ${F.route === "direct" ? field(T.health.perDay, "times", faD(h.times || h.perDay || 1), { num: 1 }) : ""}
+          ${dateField(T.health.start, "start", h.start)}${dateField(T.health.end, "end", h.end, { ph: "ادامه دارد" })}
+          ${ills.length ? field("برای بیماری", "for", "", { sel: opts(ills, h.for, "—"), wide: 1 }) : ""}`
+        : isS ? `${field("بیماری", "illness", h.illness, { wide: 1, ph: "آنچه دیدید یا دامپزشک گفت" })}${dateField(T.health.start, "start", h.start || h.day)}${dateField(T.health.end, "end", h.end, { ph: "هنوز ادامه دارد" })}`
+        : `${dateField(T.common.date, "day", h.day)}${kind === "weight" ? field(T.health.weight, "weight", h.weight ? faD(h.weight) : "", { num: 1 }) : ""}${isV ? field("تشخیص", "illness", h.illness, { wide: 1, ph: T.common.optional }) : ""}`}
         ${field(T.common.notes, "note", h.note, { area: 1, wide: 1 })}</div>
+      ${isV ? `<div class="f"><span>عکس نسخه</span><div id="hph">${photoStrip(F.photos)}</div><div class="pickph"><label class="btn sm">${esc(T.common.camera)}<input type="file" accept="image/*" capture="environment" data-hp hidden></label><label class="btn sm ghost">${esc(T.common.gallery)}<input type="file" accept="image/*" multiple data-hp hidden></label></div></div>` : ""}
+      ${visit ? `<p class="note">از مراجعه‌ی ${dstr(visit.day)} به دامپزشک</p>` : ""}
       ${isC ? `<p class="note">${esc(HELP.health.steps[1])}</p>` : ""}
       <p class="err" id="herr"></p>
-      <div class="actions"><button class="btn pri">${esc(T.common.save)}</button><button type="button" class="btn ghost" data-a="back">${esc(T.common.cancel)}</button>${old ? `<button type="button" class="btn danger" data-a="del" data-c="health" data-id="${esc(id)}">${esc(T.common.del)}</button>` : ""}</div></form>
+      <div class="actions"><button class="btn pri">${esc(T.common.save)}</button><button type="button" class="btn ghost" data-a="back">${esc(T.common.cancel)}</button>${old ? `<button type="button" class="btn danger" data-a="del" data-c="health" data-id="${esc(id)}">${esc(T.common.del)}</button>` : ""}</div>
+      ${old && isV ? `<a class="btn wide" href="#/health/new?kind=med&from=${esc(id)}${old.bird ? "&bird=" + esc(old.bird) : ""}">+ دوره‌ی دارو از همین نسخه</a>` : ""}</form>
+    ${old && isV ? (() => { const C = DB.all("health").filter(x => x.kind === "med" && x.from === id); return C.length ? `<section class="card"><h2>دوره‌های این نسخه</h2>${C.map(courseRow).join("")}</section>` : ""; })() : ""}
     <p class="note">${esc(HELP.health.tips[0])}</p>`, { back: 1, help: "health" });
-  const f = $("#hf"); f.kind.onchange = () => { S.hf.kind = f.kind.value; const keep = { bird: f.bird.value, note: f.note.value }; healthForm(id, P); const g = $("#hf"); g.bird.value = keep.bird; g.note.value = keep.note; };
-  f.onsubmit = e => { e.preventDefault(); const err = $("#herr");
-    if (!f.bird.value) return err.textContent = `${T.bird.pickBird}: ${T.common.required}`;
-    const base = { ...(old || {}), bird: f.bird.value, note: f.note.value.trim() };
-    if (isC) { const start = readDay(f.start.value, 1), end = readDay(f.end.value);
-      if (!f.med.value.trim()) return err.textContent = `${T.health.medicine}: ${T.common.required}`;
+  const f = $("#hf"), keep = () => ({ note: f.note.value, bird: f.bird && f.bird.value, cage: f.cage && f.cage.value });
+  const redraw = k => { const x = keep(); healthForm(id, P); const g = $("#hf"); g.note.value = x.note; if (g.bird && x.bird) g.bird.value = x.bird; if (g.cage && x.cage) g.cage.value = x.cage; };
+  S.hf.redraw = redraw;
+  f.kind.onchange = () => { F.kind = f.kind.value; redraw(); };
+  if (f.med) f.med.onchange = () => { if (f.med.value === "+") { const nid = quickMed(); F.med = nid || F.med; redraw(); } else F.med = f.med.value; };
+  for (const inp of main().querySelectorAll("[data-hp]")) inp.onchange = async e => { for (const fl of e.target.files) { try { F.photos.push(await DB.addPhoto(fl)); } catch {} } $("#hph").innerHTML = photoStrip(F.photos); hydrate($("#hph")); e.target.value = ""; };
+  f.onsubmit = e => { e.preventDefault(); const err = $("#herr"), who = tgt === "cage" ? f.cage.value : f.bird.value;
+    if (!who) return err.textContent = `${tgt === "cage" ? T.food.forCage : T.bird.pickBird}: ${T.common.required}`;
+    const base = { ...(old || {}), bird: tgt === "bird" ? who : "", cage: tgt === "cage" ? who : "", kind, note: f.note.value.trim() };
+    if (isC || isS) { const start = readDay(f.start.value, 1), end = readDay(f.end.value);
       if (!start) return err.textContent = `${T.health.start}: ۱۴۰۵/۰۹/۱۹`; if (end === null || (end && end < start)) return err.textContent = `${T.health.end}: ۱۴۰۵/۰۹/۱۹`;
-      DB.save("health", { ...base, kind: "med", med: f.med.value.trim(), dose: f.dose.value.trim(), perDay: Math.max(1, Math.round(num(f.perDay.value)) || 1), start, end: end || 0, day: start }); }
+      if (isC) { if (!F.med || F.med === "+") return err.textContent = `${T.health.medicine}: ${T.common.required}`;
+        const times = F.route === "direct" ? Math.max(1, Math.round(num(f.times.value)) || 1) : 1;
+        DB.save("health", { ...base, med: F.med, route: F.route, amount: f.amount.value.trim(), dose: f.amount.value.trim(), times, perDay: times, start, end: end || 0, day: start, for: f.for ? f.for.value : (old && old.for) || "", from: from || "" }); }
+      else DB.save("health", { ...base, illness: f.illness.value.trim(), start, end: end || 0, day: start }); }
     else { const d = readDay(f.day.value, 1); if (!d) return err.textContent = `${T.common.date}: ۱۴۰۵/۰۹/۱۹`;
       const w = kind === "weight" ? num(f.weight.value) : 0; if (kind === "weight" && !(w > 0)) return err.textContent = `${T.health.weight}: ${T.common.required}`;
-      DB.save("health", { ...base, kind, day: d, ...(kind === "weight" ? { weight: w } : {}) }); }
+      DB.save("health", { ...base, day: d, ...(kind === "weight" ? { weight: w } : {}), ...(isV ? { illness: f.illness.value.trim(), photos: F.photos } : {}) }); }
     S.hf = null; toast(T.common.saved); back(); };
 }
+/* bird page: what is wrong now, which medicines run, and the prescriptions from the vet */
+function careCard(b) {
+  const I = V2.activeIllness(b), C = V2.activeCourses(b), R = V2.prescriptions(b).filter(r => r.photos.length);
+  if (!I.length && !C.length && !R.length) return "";
+  return `<section class="card care">${I.length ? `<h2>${esc(T.sick.active)}</h2>${I.map(h => `<a class="row" href="#/health/${esc(h.id)}"><span class="kindic sick">${ico("health")}</span><div class="m"><span class="t">${esc(h.illness || h.note || KIND("sick"))}${h.cage && !h.bird ? `<em class="tag">${esc(nameIn("cages", h.cage))}</em>` : ""}</span><span class="s">${esc(T.sick.start)} ${dstr(h.start || h.day)}${h.end ? `، ${esc(T.sick.end)} ${dstr(h.end)}` : `، ${esc(T.sick.ongoing)}`}</span></div></a>`).join("")}` : ""}
+    ${C.length ? `<h2${I.length ? ' style="margin-top:12px"' : ""}>${esc(T.course.active)}</h2>${C.map(courseRow).join("")}` : ""}
+    ${R.length ? `<h2 style="margin-top:12px">${esc(T.vet.rxPhotos)}</h2>${R.slice(0, 3).map(r => `<div class="rx"><a class="s" href="#/health/${esc(r.id)}">${dstr(r.day)}${r.illness ? "، " + esc(r.illness) : ""}</a>${photoStrip(r.photos)}</div>`).join("")}` : ""}
+    <div class="actions" style="margin-bottom:0"><a class="btn sm ghost" href="#/health/new?kind=sick&bird=${esc(b.id)}">${esc(T.sick.add)}</a><a class="btn sm ghost" href="#/health/new?kind=vet&bird=${esc(b.id)}">${esc(T.vet.add)}</a></div></section>`;
+}
+const courseRow = h => { const c = B.course(h, day(), DB.all("doses"));
+  return `<a class="row" href="#/health/${esc(h.id)}"><span class="kindic med">${ico(h.route === "water" ? "drop" : "pill")}</span><div class="m"><span class="t">${esc(tgtName(h))}، ${esc(medName(h.med))}${c.active ? `<em class="tag care">${esc(T.health.ongoing)}</em>` : c.ended ? `<em class="tag">${esc(T.health.finished)}</em>` : `<em class="tag seed">${dstr(h.start)}</em>`}</span>
+    <span class="s">${h.route === "water" ? "در آب" : h.route === "direct" ? `مستقیم، ${faD(h.times || h.perDay || 1)} ${esc(T.common.times)} در روز` : `${faD(h.perDay || 1)} ${esc(T.common.times)} در روز`}${h.amount || h.dose ? "، " + esc(h.amount || h.dose) : ""}، ${range(h)}${c.active && c.left != null ? `، ${faD(c.left)} ${esc(T.health.daysLeft)}` : ""}</span></div></a>`; };
+
+// water: «آب عوض شد» form and a cage's history
+function waterForm(P) {
+  const cage = P.get("cage") || "";
+  if (!S.wf || S.wf.cage !== cage) { const t = V2.waterTonight().find(x => x.cage === cage); S.wf = { cage, rows: t ? t.items.map(x => ({ med: x.med, amount: x.amount })) : [] }; }
+  const W = S.wf, rows = () => W.rows.map((r, i) => `<div class="grid wrow" style="grid-template-columns:1fr 1fr auto;align-items:end">
+      <label class="f"><span>${esc(T.health.medicine)}</span><select data-w="med" data-i="${i}">${opts(medsList().concat(r.med && !DB.get("meds", r.med) ? [{ id: r.med, n: r.med }] : []), r.med, "—")}</select></label>
+      <label class="f"><span>مقدار</span><input data-w="amount" data-i="${i}" value="${esc(r.amount || "")}"></label><button type="button" class="ic" data-a="wdel" data-i="${i}" aria-label="${esc(T.common.del)}">✕</button></div>`).join("");
+  shell(`آب عوض شد${cage ? "، " + nameIn("cages", cage) : ""}`, `<form id="wf" class="card" novalidate>
+      ${field(T.food.forCage, "cage", "", { sel: opts(listOf("cages"), cage, "—") })}
+      <h2 style="margin-top:12px">داروهایی که در آب ریختید</h2><div id="wrows">${rows() || `<p class="note">بدون دارو، فقط آب تازه.</p>`}</div>
+      <button type="button" class="btn sm ghost" data-a="wadd">+ داروی دیگر</button>
+      ${field(T.common.notes, "note", "", { area: 1 })}<p class="err" id="werr"></p>
+      <div class="actions"><button class="btn pri">${esc(T.common.save)}</button><button type="button" class="btn ghost" data-a="back">${esc(T.common.cancel)}</button></div></form>
+    <p class="note">ساعت و نام شما خودکار ثبت می‌شود.</p>`, { back: 1 });
+  const f = $("#wf"); W.redraw = () => waterForm(new URLSearchParams({ cage: f.cage.value }));
+  f.cage.onchange = () => { S.wf = null; go("#/water?cage=" + encodeURIComponent(f.cage.value)); };
+  f.oninput = f.onchange = e => { const x = e.target.closest("[data-w]"); if (x) W.rows[+x.dataset.i][x.dataset.w] = x.value; };
+  f.onsubmit = e => { e.preventDefault(); if (!f.cage.value) return $("#werr").textContent = `${T.food.forCage}: ${T.common.required}`;
+    if (!has("water")) return $("#werr").textContent = "بخش آب هنوز آماده نیست.";
+    DB.save("water", { cage: f.cage.value, at: Date.now(), meds: W.rows.filter(r => r.med), note: f.note.value.trim() }); S.wf = null; toast(T.common.saved); go("#/"); };
+}
+function cageView(cage) {
+  const L = allOf("water").filter(w => w.cage === cage).sort((a, b) => (b.at || 0) - (a.at || 0)), t = V2.waterTonight().find(x => x.cage === cage), B0 = aliveIn(cage);
+  const C = DB.all("health").filter(h => h.kind === "med" && onDay(h, day()) && (h.cage === cage || B0.some(b => b.id === h.bird)));
+  shell(nameIn("cages", cage), `<section class="card"><h2>${esc(T.birds.title)} <small>${faD(B0.length)}</small></h2>${B0.map(birdRow).join("") || `<p class="note">—</p>`}</section>
+    <section class="card water"><h2>${ico("drop")} آب امشب</h2>${t && t.items.length ? `<p>امشب در آب بریزید: <b>${t.items.map(x => esc(medName(x.med)) + (x.amount ? ` (${esc(x.amount)})` : "")).join("، ")}</b></p>` : `<p class="note">امشب دارویی در آب نیست؛ فقط آب تازه.</p>`}
+      <a class="btn pri wide" href="#/water?cage=${encodeURIComponent(cage)}">آب عوض شد</a></section>
+    ${C.length ? `<section class="card"><h2>دوره‌های دارو</h2>${C.map(courseRow).join("")}</section>` : ""}
+    <section class="card"><h2>تاریخچه‌ی آب</h2>${L.length ? L.slice(0, 60).map(w => `<div class="row"><span class="kindic water">${ico("drop")}</span><div class="m"><span class="t">${w.meds && w.meds.length ? w.meds.map(x => esc(medName(x.med)) + (x.amount ? ` (${esc(x.amount)})` : "")).join("، ") : "آب تازه، بدون دارو"}</span>
+      <span class="s">${dstr(J.dayOf(new Date(w.at)))}، ${hm(w.at)}${w.by ? "، " + esc(userName(w.by)) : ""}${w.note ? "، " + esc(w.note) : ""}</span></div></div>`).join("") : `<p class="note">هنوز ثبت نشده.</p>`}</section>`, { back: 1 });
+}
+const waterCards = () => { const cages = new Set([...V2.waterTonight().map(x => x.cage)]);
+  return [...cages].map(cage => { const t = V2.waterTonight().find(x => x.cage === cage), w = V2.lastWater(cage), today0 = w && J.dayOf(new Date(w.at)) === day();
+    return `<section class="card water"><h2>${ico("drop")} آب ${esc(nameIn("cages", cage))}${today0 ? `<em class="tag ok">امروز عوض شد</em>` : ""}</h2>
+      <p>امشب در آب بریزید: <b>${t.items.map(x => esc(medName(x.med)) + (x.amount ? ` (${esc(x.amount)})` : "")).join("، ")}</b></p>
+      <p class="note">${w ? `آخرین بار: ${when(J.dayOf(new Date(w.at)))}، ${hm(w.at)}${w.by ? "، " + esc(userName(w.by)) : ""}${w.meds && w.meds.length ? "، با " + w.meds.map(x => esc(medName(x.med))).join("، ") : ""}` : "هنوز عوض شدنش ثبت نشده."}</p>
+      <div class="actions" style="margin-bottom:0"><a class="btn pri" href="#/water?cage=${encodeURIComponent(cage)}">${ico("drop")} ${esc(T.water.changed)}</a><a class="btn ghost" href="#/cage/${encodeURIComponent(cage)}">${esc(T.water.history)}</a></div></section>`; }).join(""); };
 
 // ---------- people ----------
 function peopleView() {
@@ -360,19 +486,24 @@ function back() { if (history.length > 1) history.back(); else go("#/"); }
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-a]"); if (!b) return; const a = b.dataset.a, id = b.dataset.id;
   switch (a) {
-    case "back": S.bfm = S.pt = S.hf = null; back(); break;
+    case "back": S.bfm = S.pt = S.hf = S.mf = S.wf = null; back(); break;
+    case "htgt": S.hf.tgt = b.dataset.k; S.hf.redraw(); break;
+    case "hroute": S.hf.route = b.dataset.k; S.hf.redraw(); break;
+    case "pview": photoView(b.dataset.l.split(","), +b.dataset.i); break;
+    case "wadd": S.wf.rows.push({ med: "", amount: "" }); S.wf.redraw(); break;
+    case "wdel": S.wf.rows.splice(+b.dataset.i, 1); S.wf.redraw(); break;
     case "help": helpSheet(b.dataset.k); break;
     case "theme": { const t = b.dataset.k || (document.documentElement.dataset.theme === "light" ? "dark" : "light"); document.documentElement.dataset.theme = t; lsSet("theme", t);
       try { localStorage.setItem("birds.theme", t); } catch {} $('meta[name="theme-color"]').content = t === "light" ? "#f4f2ea" : "#121a18"; render(); break; }
     case "tick": { const type = b.dataset.type, col = type === "med" ? "doses" : "feeds", ref = b.dataset.ref, slot = +b.dataset.slot;
-      if (b.dataset.tick) DB.remove(col, b.dataset.tick); else DB.save(col, { [type === "med" ? "health" : "plan"]: ref, day: day(), slot, at: Date.now() });
+      if (b.dataset.tick) DB.remove(col, b.dataset.tick); else DB.save(col, { [type === "med" ? "health" : "plan"]: ref, day: day(), slot, at: Date.now(), ...(type === "med" && b.dataset.bird ? { bird: b.dataset.bird } : {}) });
       todayView(); break; }
     case "bsex": S.bf.sex = b.dataset.k; birdsView(); break;
     case "bph": S.bph = b.dataset.k; birdView(location.hash.split("/")[2]); break;
     case "fph": if (confirm(T.common.confirmDel)) { S.bfm.photos.splice(+b.dataset.i, 1); $("#fphs").innerHTML = S.bfm.photos.map((p, i) => `<button type="button" data-a="fph" data-i="${i}"><img data-photo="${esc(p)}" alt=""></button>`).join(""); hydrate($("#fphs")); } break;
     case "ptgt": S.pt.k = b.dataset.k; planForm(location.hash.split("/")[2].split("?")[0], new URLSearchParams(location.hash.split("?")[1] || "")); break;
     case "hk": S.hk = b.dataset.k; healthView(); break;
-    case "del": if (confirm(T.common.confirmDel)) { DB.remove(b.dataset.c, id); S.bfm = S.pt = S.hf = null; toast(T.common.deleted); go({ birds: "#/birds", plans: "#/food", health: "#/health" }[b.dataset.c] || "#/"); } break;
+    case "del": if (confirm(T.common.confirmDel)) { DB.remove(b.dataset.c, id); S.bfm = S.pt = S.hf = null; toast(T.common.deleted); go({ birds: "#/birds", plans: "#/food", health: "#/health", meds: "#/meds" }[b.dataset.c] || "#/"); } break;
     case "upass": { const p = prompt(`${T.people.newPassword}: ${userName(id)}`); if (p) { await DB.setPassword(id, p); toast(T.common.saved); } break; }
     case "logout": lsSet("lastUser", (DB.me() || {}).id || null); DB.logout(); render(); break;
     case "pickuser": { const f = $("#lg"); f.n.value = b.dataset.n; for (const c of document.querySelectorAll("[data-a=pickuser]")) c.classList.toggle("on", c === b); f.p.focus(); break; }
@@ -400,12 +531,16 @@ export function render() {
     case "plan": return planForm(seg[1] || "new", P);
     case "health": return seg[1] ? healthForm(seg[1], P) : healthView();
     case "people": return peopleView();
+    case "meds": return medsView();
+    case "med": return medForm(seg[1] || "new");
+    case "water": return waterForm(P);
+    case "cage": return cageView(decodeURIComponent(seg[1] || ""));
     case "settings": return settingsView();
     case "list": return listView(seg[1]);
     default: return todayView();
   }
 }
-addEventListener("hashchange", () => { const h = location.hash; if (!/^#\/bird\/[^/]+\/edit|^#\/bird\/new/.test(h)) S.bfm = null; if (!/^#\/plan\//.test(h)) S.pt = null; if (!/^#\/health\/./.test(h)) S.hf = null; render(); scrollTo(0, 0); });
+addEventListener("hashchange", () => { const h = location.hash; if (!/^#\/bird\/[^/]+\/edit|^#\/bird\/new/.test(h)) S.bfm = null; if (!/^#\/plan\//.test(h)) S.pt = null; if (!/^#\/health\/./.test(h)) S.hf = null; if (!/^#\/med\//.test(h)) S.mf = null; if (!/^#\/water/.test(h)) S.wf = null; render(); scrollTo(0, 0); });
 let rt = 0;
 DB.subscribe(w => { if ($("form") && DB.me()) { if (w === "status") { const d = $(".sdot"); if (d) d.className = "sdot " + (SYNC[DB.info().status] || SYNC.local)[1]; } return; } clearTimeout(rt); rt = setTimeout(render, 120); });
 (async () => {

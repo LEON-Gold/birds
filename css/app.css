@@ -172,3 +172,28 @@ svg { display: block; }
 #toast.on { opacity: 1; transform: none; }
 #toast.bad { background: var(--care); color: #fff; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* ---------- v2: medicines, water, prescriptions ---------- */
+:root { --water: #4fa3d9; }
+[data-theme=light] { --water: #1f6fa8; }
+.kindic.water { background: color-mix(in srgb, var(--water) 16%, transparent); color: var(--water); }
+.kindic.sick { background: color-mix(in srgb, var(--care) 14%, transparent); color: var(--care); }
+.card.water { background: color-mix(in srgb, var(--water) 8%, var(--surface)); border-color: color-mix(in srgb, var(--water) 35%, var(--line)); }
+.card.water h2 svg { width: 18px; height: 18px; fill: none; stroke: var(--water); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vertical-align: -3px; }
+.card.water p b { color: var(--text); }
+.card.care { background: color-mix(in srgb, var(--care) 6%, var(--surface)); border-color: color-mix(in srgb, var(--care) 30%, var(--line)); }
+.tag svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; vertical-align: -2px; }
+.quick { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.quick.top { justify-content: flex-end; margin: 0 0 4px; }
+.btn.wide { display: flex; width: 100%; justify-content: center; margin-top: 10px; }
+.pickph { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.pickph .ph { width: 56px; height: 56px; }
+.rx { margin-top: 8px; } .rx > .s { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+.wrow { margin-bottom: 6px; }
+.wrow .ic { width: 40px; height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface2); color: var(--muted); cursor: pointer; }
+dialog.pv { position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #000; display: flex; flex-direction: column; }
+dialog.pv::backdrop { background: #000; }
+dialog.pv img { flex: 1; min-height: 0; width: 100%; object-fit: contain; }
+.pvbar { display: flex; gap: 8px; align-items: center; justify-content: center; padding: 12px 12px calc(12px + env(safe-area-inset-bottom)); color: #fff; }
+.pvbar span { min-width: 64px; text-align: center; }
+#wf > .btn.sm { margin: 4px 0 14px; }
