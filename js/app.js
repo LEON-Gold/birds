@@ -427,32 +427,55 @@ function peopleView() {
   const lastBy = id => { let m = 0; for (const c of ["birds", "plans", "feeds", "health", "doses"]) for (const r of DB.all(c)) if (r.by === id && (r.u || 0) > m) m = r.u; return m; };
   shell(T.people.title, `<section class="card">${L.map(x => { const t = lastBy(x.id); return `<div class="row"><span class="ph" style="width:42px;height:42px;border-radius:50%;font-weight:800;color:var(--accent)">${esc([...String(x.name)][0] || "؟")}</span>
       <div class="m"><span class="t">${esc(x.name)}${x.id === u.id ? `<em class="tag ok">${esc(T.people.me)}</em>` : ""}${x.off ? `<em class="tag care">${esc(T.people.off)}</em>` : ""}</span><span class="s">${t ? `${esc(T.people.lastSeen)}: ${dstr(J.dayOf(new Date(t)))}، ${hm(t)}` : "&nbsp;"}</span></div>
-      <button class="btn sm ghost" data-a="upass" data-id="${esc(x.id)}">${esc(T.people.changePassword)}</button></div>`; }).join("")}</section>
+      <div class="uact"><button class="btn sm ghost" data-a="upass" data-id="${esc(x.id)}">${esc(T.people.changePassword)}</button>${x.id !== u.id && !x.off ? `<button class="btn sm danger" data-a="urm" data-id="${esc(x.id)}">حذف</button>` : ""}</div></div>`; }).join("")}</section>
     <form id="uf" class="card" novalidate autocomplete="off"><h2>${esc(T.people.add)}</h2><div class="grid">${field(T.people.name, "n", "", { auto: "off" })}${field(T.people.password, "p", "", { type: "password", auto: "new-password" })}</div>
-      <p class="err" id="uerr"></p><button class="btn pri wide">${esc(T.common.add)}</button></form>
+      <p class="note">${esc(PASSRULE)}</p><p class="err" id="uerr"></p><button class="btn pri wide">${esc(T.common.add)}</button></form>
     <div class="actions"><button class="btn danger wide" data-a="logout">${esc(T.people.signOut)} (${esc(u.name)})</button></div>`, { help: "people" });
   $("#uf").onsubmit = async e => { e.preventDefault(); const f = e.target, err = $("#uerr");
     if (!f.n.value.trim() || !f.p.value) return err.textContent = `${T.people.name} / ${T.people.password}: ${T.common.required}`;
-    try { await DB.addUser(f.n.value, f.p.value); toast(T.common.saved); peopleView(); } catch (x) { err.textContent = /taken/.test(x.message) ? `«${f.n.value.trim()}» ${T.common.more}?` : x.message; } };
+    if (!DB.passOk(f.p.value)) return err.textContent = PASSRULE;
+    const b = f.querySelector("button.pri"); b.disabled = true;
+    try { await DB.addUser(f.n.value, f.p.value); f.p.value = ""; toast(T.common.saved); peopleView(); } catch (x) { b.disabled = false; err.textContent = errMsg(x); } };
 }
 
+const PASSRULE = "رمز: دست‌کم ۸ نویسه، هم حرف و هم عدد.";
 // ---------- sign-in ----------
+const errMsg = x => (x && x.message) || T.settings.syncError;
+/* the GitHub key is read once from the field and the field is emptied right away, so it never stays in the page */
+const takeKey = inp => { const k = inp.value.trim(); inp.value = ""; return k; };
 function gateView() {
-  const first = !DB.hasUsers(), L = DB.all("users").filter(u => !u.off), last = lsGet("lastUser"), pre = (L.find(u => u.id === last) || (L.length === 1 ? L[0] : {})).name || "";
+  if (DB.needsSetup()) return setupView();
+  const N = DB.names(), last = lsGet("lastName") || "", pre = N.includes(last) ? last : N.length === 1 ? N[0] : "";
   main().innerHTML = `<div class="gate"><div class="gbox">${mascot("happy")}<h1>${esc(T.app.name)}</h1>
-    <p class="note">${esc(first ? "اولین نفر را بسازید: نام و رمز خودتان" : T.people.whoAreYou)}</p>
-    ${!first && L.length > 1 ? `<div class="users">${L.map(u => `<button type="button" class="chip${u.name === pre ? " on" : ""}" data-a="pickuser" data-n="${esc(u.name)}">${esc(u.name)}</button>`).join("")}</div>` : ""}
-    <form id="lg" class="card" novalidate>${field(T.people.name, "n", pre, { auto: "username" })}${field(T.people.password, "p", "", { type: "password", auto: first ? "new-password" : "current-password" })}
-      <p class="err" id="lerr"></p><button class="btn pri wide">${esc(first ? T.common.save : T.people.signIn)}</button></form>
-    ${first ? `<p class="note">${esc(HELP.people.p[0])}</p>` : ""}
+    <p class="note">${esc(T.people.whoAreYou)}</p>
+    ${N.length ? `<div class="users">${N.map(n => `<button type="button" class="chip${n === pre ? " on" : ""}" data-a="pickuser" data-n="${esc(n)}">${esc(n)}</button>`).join("")}</div>` : ""}
+    <form id="lg" class="card" novalidate>${field(T.people.name, "n", pre, { auto: "username" })}${field(T.people.password, "p", "", { type: "password", auto: "current-password" })}
+      <p class="err" id="lerr"></p><button class="btn pri wide">${esc(T.people.signIn)}</button></form>
     <button class="btn ghost sm thm" data-a="theme">${ico("moon")}<span>${esc(T.settings.theme)}</span></button></div></div>`;
   const f = $("#lg"); (pre ? f.p : f.n).focus();
   f.onsubmit = async e => { e.preventDefault(); const err = $("#lerr"), b = f.querySelector("button"); if (!f.n.value.trim() || !f.p.value) return err.textContent = T.common.required;
-    b.disabled = true;
-    try { const u = first ? await DB.addUser(f.n.value, f.p.value) : await DB.login(f.n.value, f.p.value);
+    b.disabled = true; err.textContent = "";
+    try { const u = await DB.login(f.n.value, f.p.value); f.p.value = "";
       if (!u) { b.disabled = false; return err.textContent = T.people.wrong; }
-      if (first && !DB.me()) await DB.login(f.n.value, f.p.value);
-      lsSet("lastUser", u.id); go("#/"); render(); } catch (x) { b.disabled = false; err.textContent = x.status === 429 ? "رمز چند بار اشتباه زده شد؛ کمی بعد دوباره امتحان کنید." : x.status === 0 || /offline/.test(x.message) ? "به سرور وصل نشد؛ اینترنت را ببینید." : x.message; } };
+      lsSet("lastName", u.name); lsSet("lastUser", u.id); go("#/"); render(); } catch (x) { b.disabled = false; err.textContent = errMsg(x); } };
+}
+/* «راه‌اندازی»: only once, by the owner, on the first phone */
+function setupView() {
+  main().innerHTML = `<div class="gate"><div class="gbox">${mascot("happy")}<h1>راه‌اندازی</h1>
+    <p class="note">فقط یک بار: کلید گیت‌هاب را بچسبانید و نام و رمز خودتان را بسازید. بقیه‌ی افراد بعداً فقط با نام و رمز وارد می‌شوند.</p>
+    <form id="su" class="card" novalidate autocomplete="off">${field("کلید گیت‌هاب", "k", "", { type: "password", auto: "off" })}
+      <p class="note" style="margin-top:-4px">کلید باید روی birds-data و birds اجازه‌ی Contents خواندن و نوشتن داشته باشد.</p>
+      ${field(T.people.name, "n", "", { auto: "username" })}${field(T.people.password, "p", "", { type: "password", auto: "new-password" })}
+      <p class="note" style="margin-top:-4px">${esc(PASSRULE)}</p>
+      <p class="err" id="serr"></p><button class="btn pri wide">راه‌اندازی</button></form>
+    <button class="btn ghost sm thm" data-a="theme">${ico("moon")}<span>${esc(T.settings.theme)}</span></button></div></div>`;
+  const f = $("#su"); f.k.focus();
+  f.onsubmit = async e => { e.preventDefault(); const err = $("#serr"), b = f.querySelector("button");
+    if (!f.k.value.trim() || !f.n.value.trim() || !f.p.value) return err.textContent = T.common.required;
+    if (!DB.passOk(f.p.value)) return err.textContent = PASSRULE;
+    const key = takeKey(f.k); b.disabled = true; err.textContent = "";
+    try { const u = await DB.setup(key, f.n.value, f.p.value); f.p.value = ""; lsSet("lastName", u.name); lsSet("lastUser", u.id); go("#/"); render(); }
+    catch (x) { b.disabled = false; err.textContent = errMsg(x); } };
 }
 
 // ---------- settings ----------
@@ -464,9 +487,15 @@ function settingsView() {
       ${i.waiting ? `<div class="kv"><span>${esc(T.today.pending)}</span><b>${faD(i.waiting)}</b></div>` : ""}
       ${i.connected ? `<div class="actions"><button class="btn sm" data-a="syncnow">${esc(T.settings.syncNow)}</button></div>
         <p class="note">گوشی تازه: همین نشانی را باز کنید و با نام و رمز خودتان وارد شوید.</p>` : ""}</section>
+    <section class="card"><h2>کلید جدید</h2><p class="note">وقتی کلید گیت‌هاب تمام شد یا عوضش کردید، کلید تازه را این‌جا بچسبانید؛ بقیه‌ی گوشی‌ها لازم نیست کاری کنند.</p>
+      <form id="kf" class="grid" style="grid-template-columns:1fr auto;align-items:end" novalidate autocomplete="off">${field("کلید گیت‌هاب", "k", "", { type: "password", auto: "off" })}<button class="btn">${esc(T.common.save)}</button></form><p class="err" id="kerr"></p></section>
     <section class="card"><h2>${esc(T.settings.lists)}</h2>${Object.keys(LK).map(k => `<a class="row" href="#/list/${k}"><div class="m"><span class="t">${esc(LNAME[k])}</span><span class="s">${faD(listOf(k).length)}</span></div></a>`).join("")}</section>
-    <section class="card"><h2>${esc(T.settings.backup)}</h2><div class="actions"><button class="btn sm" data-a="export">${esc(T.settings.exportFile)}</button><label class="btn sm ghost">${esc(T.settings.importFile)}<input type="file" accept="application/json,.json" id="imp" hidden></label></div></section>`,
+    <section class="card"><h2>${esc(T.settings.backup)}</h2><div class="actions"><button class="btn sm" data-a="export">${esc(T.settings.exportFile)}</button><label class="btn sm ghost">${esc(T.settings.importFile)}<input type="file" accept="application/json,.json" id="imp" hidden></label></div></section>
+    <div class="actions"><button class="btn danger wide" data-a="logout">${esc(T.people.signOut)}${DB.me() ? ` (${esc(DB.me().name)})` : ""}</button></div>`,
     { help: "settings", back: 1 });
+  $("#kf").onsubmit = async e => { e.preventDefault(); const f = e.target, err = $("#kerr"), key = takeKey(f.k); if (!key) return err.textContent = T.common.required;
+    const b = f.querySelector("button"); b.disabled = true; err.textContent = "";
+    try { await DB.setup(key); toast(T.common.saved); settingsView(); } catch (x) { b.disabled = false; err.textContent = errMsg(x); } };
   $("#imp").onchange = async e => { const fl = e.target.files[0]; if (!fl) return; try { await DB.importAll(fl); toast(T.common.saved); } catch { toast(T.settings.syncError, 1); } settingsView(); };
 }
 function listView(k) {
@@ -502,8 +531,10 @@ document.addEventListener("click", async e => {
     case "ptgt": S.pt.k = b.dataset.k; planForm(location.hash.split("/")[2].split("?")[0], new URLSearchParams(location.hash.split("?")[1] || "")); break;
     case "hk": S.hk = b.dataset.k; healthView(); break;
     case "del": if (confirm(T.common.confirmDel)) { DB.remove(b.dataset.c, id); S.bfm = S.pt = S.hf = null; toast(T.common.deleted); go({ birds: "#/birds", plans: "#/food", health: "#/health", meds: "#/meds" }[b.dataset.c] || "#/"); } break;
-    case "upass": { const p = prompt(`${T.people.newPassword}: ${userName(id)}`); if (p) { await DB.setPassword(id, p); toast(T.common.saved); } break; }
-    case "logout": lsSet("lastUser", (DB.me() || {}).id || null); DB.logout(); render(); break;
+    case "upass": { const p = prompt(`${T.people.newPassword}: ${userName(id)}\n${PASSRULE}`); if (!p) break;
+      if (!DB.passOk(p)) { toast(PASSRULE, 1); break; } try { await DB.setPassword(id, p); toast(T.common.saved); } catch (x) { toast(errMsg(x), 1); } break; }
+    case "urm": if (confirm(`«${userName(id)}» حذف شود؟ دیگر نمی‌تواند وارد شود.`)) { try { await DB.removeUser(id); toast(T.common.deleted); peopleView(); } catch (x) { toast(errMsg(x), 1); } } break;
+    case "logout": { const m = DB.me(); if (m) lsSet("lastName", m.name); await DB.logout(); go("#/"); render(); break; }
     case "pickuser": { const f = $("#lg"); f.n.value = b.dataset.n; for (const c of document.querySelectorAll("[data-a=pickuser]")) c.classList.toggle("on", c === b); f.p.focus(); break; }
     case "syncnow": await DB.sync(); settingsView(); break;
     case "export": { const u = URL.createObjectURL(await DB.exportAll()), x = document.createElement("a"); x.href = u; x.download = `birds-${J.str(day()).replace(/\//g, "-")}.json`; x.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); break; }
