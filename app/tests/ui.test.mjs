@@ -2,7 +2,7 @@
 // sign-in, a bird added through the form, a feeding plan, and the tick on «امروز» that shows as done with who did it; then
 // every screen opened with no sideways scroll and no page error; and the ring number read in the same order in the page
 // header and in the details list.
-// node app/tests/ui.test.mjs   (Chrome: CHROME=<path>; SHOT_DIR=<dir> for screenshots; own ports 8802 / 8784 / 9354)
+// node app/tests/ui.test.mjs   (Chrome: CHROME=<path>; SHOT_DIR=<dir> for screenshots; own ports 8784 (the server) / 9354)
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -16,12 +16,16 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 let fails = 0;
 const check = (n, ok, x = "") => { console.log((ok ? "ok   " : "FAIL ") + n + (x ? "  " + x : "")); if (!ok) fails++; };
 
-// stand-in for GitHub (not connected in this test, but the app must never reach the real one)
-const gh = http.createServer((q, r) => { r.writeHead(401, { "Access-Control-Allow-Origin": "*" }); r.end("{}"); }).listen(8802);
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".png": "image/png", ".svg": "image/svg+xml", ".webmanifest": "application/manifest+json" };
-const site = http.createServer((q, r) => { const p = decodeURIComponent(new URL(q.url, "http://x").pathname), f = path.join(root, p === "/" ? "index.html" : p);
-  if (!f.startsWith(root) || !fs.existsSync(f) || fs.statSync(f).isDirectory() || p.includes("/tests/")) { r.writeHead(404); return r.end(); }
-  r.writeHead(200, { "Content-Type": TYPES[path.extname(f)] || "application/octet-stream" }); r.end(fs.readFileSync(f)); }).listen(8784);
+// the real family server (server/index.mjs), started fresh for each look with an empty data dir of its own, so every look
+// begins on the first-run screen and the looks don't pile up data; it serves the app and /api on the same address
+const SRV = path.join(path.dirname(root), "server/index.mjs");
+let srv = null, DATA = "";
+async function serverUp() {
+  DATA = fs.mkdtempSync(path.join(os.tmpdir(), "birds-ui-data-"));
+  srv = spawn(process.execPath, [SRV], { env: { ...process.env, PORT: "8784", DATA_DIR: DATA }, stdio: ["ignore", "pipe", "inherit"] });
+  await new Promise((ok, bad) => { srv.stdout.once("data", ok); srv.once("exit", c => bad(new Error("server exited " + c))); });
+}
+async function serverDown() { if (!srv) return; if (srv.exitCode === null) { const e = new Promise(r => srv.once("exit", r)); srv.kill("SIGTERM"); await e; } srv = null; fs.rmSync(DATA, { recursive: true, force: true }); }
 const chrome = spawn(CHROME, ["--headless=new", "--disable-gpu", `--user-data-dir=${fs.mkdtempSync(path.join(os.tmpdir(), "birds-ui-"))}`, "--remote-debugging-port=9354", "about:blank"], { stdio: "ignore" });
 
 let ws;
@@ -42,7 +46,7 @@ try {
     for (const d of ["Page", "Runtime"]) await send(d + ".enable", {}, sessionId);
     await send("Emulation.setDeviceMetricsOverride", { width: W, height: W < 900 ? 844 : 900, deviceScaleFactor: W < 900 ? 2 : 1, mobile: W < 900 }, sessionId);
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] }, sessionId);
-    await send("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem('birds.testApi','http://127.0.0.1:8802/repo');localStorage.setItem('birds.theme','${theme}')` }, sessionId);
+    await send("Page.addScriptToEvaluateOnNewDocument", { source: `localStorage.setItem('birds.theme','${theme}')` }, sessionId);
     await send("Page.navigate", { url: "http://127.0.0.1:8784/" }, sessionId); await sleep(1500);
     const ev = async js => { const r = await send("Runtime.evaluate", { expression: `(async()=>{${js}})()`, awaitPromise: true, returnByValue: true }, sessionId);
       if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || "eval failed"); return r.result.result.value; };
@@ -62,6 +66,7 @@ try {
     return out`;
 
   for (const [W, theme] of [[390, "dark"], [390, "light"], [1366, "dark"], [1366, "light"]]) {
+    await serverDown(); await serverUp();
     const tag = `${W} ${theme}`, A = await phone(W, theme);
     // ---- first sign-in ----
     check(`${tag}: a new phone opens on the sign-in page`, await A("return !!document.getElementById('lg')"));
@@ -179,6 +184,6 @@ try {
     check(`${tag}: no page errors`, A.errors().length === 0, A.errors().join(" | "));
   }
 } catch (e) { check("the run finished", false, e.stack); }
-finally { ws && ws.close(); chrome.kill(); site.close(); gh.close(); }
+finally { ws && ws.close(); chrome.kill(); await serverDown(); }
 console.log(fails ? `\n${fails} FAIL` : "\nall ok");
 process.exit(fails ? 1 : 0);
