@@ -155,4 +155,6 @@ const server = http.createServer(async (req, res) => {
   } catch (e) { if (!res.headersSent) send(res, e.code >= 400 && e.code < 600 ? e.code : 500, { error: e.code ? e.message : "server error" }); if (!e.code) console.error(e); }
 });
 server.listen(PORT, () => console.log(`birds server on :${PORT}, data in ${DATA}`));
-for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { fs.writeFileSync(path.join(DATA, "db.json"), JSON.stringify(db)); fs.writeFileSync(path.join(DATA, "auth.json"), JSON.stringify(auth)); process.exit(0); });
+// on stop: the last state, written the same safe way (temp file + rename), so a kill mid-write never leaves half a file
+const saveNow = (file, obj) => { const tmp = path.join(DATA, `.${file}.${process.pid}.exit.tmp`); fs.writeFileSync(tmp, JSON.stringify(obj)); fs.renameSync(tmp, path.join(DATA, file)); };
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { try { saveNow("db.json", db); saveNow("auth.json", auth); } catch (e) { console.error("exit save", e); } process.exit(0); });
